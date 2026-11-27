@@ -65,6 +65,10 @@ The E18/E19 measurement checks use prescribed fields to verify the Fourier phase
 side energies and extrema in serial and on two MPI ranks.
 They use the `unit` label. [Measurement checks](../experiments/E18E19_oblique_incidence_on_planar_dielectric_interface/test_measurements.cpp)
 
+`chdr.experiments.e21.comparison` checks that the two boxes use the same physical cells
+and that the difference energy is assigned to the correct side of the interface.
+[E21 comparison check](../experiments/E21_planar_dielectric_interface_through_open_faces/test_comparison.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |
