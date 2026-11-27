@@ -4,6 +4,7 @@
 #include <array>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 #include "core/input/Application.h"
@@ -90,6 +91,11 @@ namespace chdr::experiments::e21 {
                     record);
         reference.reset();
         writeDifferenceMap(request.outputDirectory_m, map, level);
+        std::cout << "E21 initial_energy " << record.initialEnergy_m
+                  << ", peak_initial_energy_density " << record.peakDensity_m << std::endl;
+        if (record.firstNonzeroStep_m < 0)
+            throw std::runtime_error(
+                "E21 reference boundary remained zero throughout the comparison");
         return record;
     }
 
@@ -104,6 +110,8 @@ namespace chdr::experiments::e21 {
                                                      small.material(), meshInterfaceX(false));
                 writeSides(csv, energy, step, state.labelTime(Quantity::Electric, step), "U_side1",
                            "U_side2");
+                if (step > steps.lateSteps_m)
+                    csv.flush();
             }
             if (step == steps.lateSteps_m) {
                 csv.flush();
@@ -122,7 +130,7 @@ namespace chdr::experiments::e21 {
         auto small       = makeBox(cellsPerW(request), false, request.caseName_m);
         const auto steps = stepSchedule(request, small->solver());
         MeasurementCsv csv(request.outputDirectory_m, MPI_COMM_WORLD);
-        std::cout << std::setprecision(9);
+        std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
         const auto record = compareBoxes(*small, request, steps, csv);
         finishSmallBox(*small, steps, csv);
         csv.finish();

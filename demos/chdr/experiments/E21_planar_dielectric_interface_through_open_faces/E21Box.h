@@ -19,6 +19,7 @@ namespace chdr::experiments::e21 {
     inline constexpr double INTERFACE_X   = 3.5;
     inline constexpr int SMALL_HALF_WIDTH = 4;
     inline constexpr int SMALL_X_EXTENT   = 10;
+    inline constexpr e03::E03Reference INITIAL_PULSE{1.0, 0.0, {8.0}};
 
     /** @brief Position of the physical origin in the manager's mesh coordinates.
      * @details The mesh starts at zero on all three axes. E21.typ places the low
@@ -85,8 +86,8 @@ namespace chdr::experiments::e21 {
         const auto local = field.getLayout().getLocalNDIndex();
         const ippl::Vector<int, 3> first(local[0].first(), local[1].first(), local[2].first());
         const ippl::Vector<double, 4> labels(times[0], times[1], times[2], times[3]);
-        const int ghost = field.getNghost();
-        const e03::E03Reference pulse{1.0, 0.0, {8.0}};
+        const int ghost  = field.getNghost();
+        const auto pulse = INITIAL_PULSE;
         Kokkos::parallel_for(
             "E21 initial pulse histories", field.getFieldRangePolicy(),
             KOKKOS_LAMBDA(int i, int j, int k) {

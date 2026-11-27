@@ -93,7 +93,8 @@ namespace chdr::experiments::e21 {
                                    double referenceTimeStep) {
         auto node                = description.effective_m["reference_box"];
         const auto referenceGrid = makeGrid(level, true);
-        output::run_record_detail::geometryRecord(node, referenceGrid);
+        output::run_record_detail::geometryRecord(description.effective_m["reference_box"],
+                                                  referenceGrid);
         node["physical_origin"].set(std::vector<double>(3, -meshTranslation(true)));
         node["margin_cells"] = (referenceGrid.cells_m[0] - makeGrid(level, false).cells_m[0]) / 2;
         node["comparison_steps"]            = schedule.comparisonSteps_m;
@@ -120,8 +121,10 @@ namespace chdr::experiments::e21 {
         node["material/epsilon_side2"] = map.inside_m;
         node["boundary/mur_speed"] =
             solverSettings(request.caseName_m).murSpeed_m.isLocal() ? "local" : "matched";
-        node["pulse/vacuum_speed"] = 1.0;
-        node["pulse/physical_center"].set(std::vector<double>{0, 0, 0});
+        node["pulse/vacuum_speed"] = INITIAL_PULSE.v_m;
+        node["pulse/physical_center"].set(std::vector<double>(3, INITIAL_PULSE.centre_m));
+        auto pulseNode = node["pulse"];
+        INITIAL_PULSE.profile_m.record(pulseNode);
     }
 
     /// Publish the common run identity and E21 metadata after both CSV files have closed.
