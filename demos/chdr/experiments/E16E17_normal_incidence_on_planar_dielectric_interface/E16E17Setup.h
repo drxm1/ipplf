@@ -33,12 +33,12 @@ namespace chdr::experiments::e16e17 {
     /// Select the five mesh levels specified for both directions of incidence.
     inline int cellsPerPulse(const input::ChdrYamlRunInput& request) {
         if (!request.parameters_m.has_path("cells_per_pulse"))
-            throw std::invalid_argument("E16/E17 requires cells_per_pulse");
+            throw std::invalid_argument("The experiment requires cells_per_pulse");
         const double value = scalarParameter(request, "cells_per_pulse");
         for (int allowed : {128, 256, 512, 1024, 2048})
             if (value == allowed)
                 return allowed;
-        throw std::invalid_argument("E16/E17 cells_per_pulse must be 128, 256, 512, 1024 or 2048");
+        throw std::invalid_argument("cells_per_pulse must be 128, 256, 512, 1024 or 2048");
     }
 
     /// Retain the prescribed three snapshots while allowing storage to be disabled for checks.
@@ -149,7 +149,8 @@ namespace chdr::experiments::e16e17 {
                              const std::array<Checkpoint, 3>& points) {
         const int full = std::max(points.back().potentialStep_m, points.back().fieldStep_m);
         if (request.steps_m && *request.steps_m != full)
-            throw std::invalid_argument("E16/E17 run.steps must equal its prescribed final step");
+            throw std::invalid_argument(
+                "run.steps must equal the prescribed final observation step");
         return full;
     }
 
