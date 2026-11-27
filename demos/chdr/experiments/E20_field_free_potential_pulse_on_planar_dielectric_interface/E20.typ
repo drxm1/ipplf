@@ -14,6 +14,12 @@ Everything that is not stated otherwise below is the same as in E16:
 the media, the phases (@E16-phases), the profile $a$ (@E16-profile), the solver configuration,
 the domain, the position of the face, the refinement levels, the time step, the duration and the observation times.
 
+#proposal[
+  At each observation we save all three profiles at the step $n$ selected for the R2 electric field.
+  The sample times are $(n - 1/2) h_t$ for $E_z$, $n h_t$ for $A_z$ and $(n + 1/2) h_t$ for $phi$ (@sec-time-placement).
+  We evaluate each continuum profile at the actual time of the corresponding numerical profile.
+]
+
 == Experiment E20 analytic continuum reference
 
 The potentials are
@@ -235,3 +241,11 @@ We report $e_E$ on each level at the three observations and its maximum over the
 We report $rho_1$ and $rho_2$ at $T$ with $delta_1$, $delta_2$ and their observed orders, as in E16.
 We report $e_(phi,1)$ and $e_(phi,2)$ at $T$ with their observed orders.
 We plot the profiles of $phi$ and $A_z$ at $T\/2$ near the face, and the profile of $phi$ at $T$.
+
+#proposal[
+  The two terms of the reconstructed electric field canceled to rounding accuracy as the pulse crossed the dielectric interface (E20.meas01).
+  This cancellation checks that the scalar and vector updates agree for the face permittivity they share (@E20-discrete-gauge-form).
+  To test the harmonic mean in @eq-O1VS-epsd, we compared the reflected and transmitted fractions with @E20-fractions (E20.meas02)
+  and the scalar potential on each side with @E20-analytic-potentials (E20.meas03).
+  The errors in both comparisons decreased at second order.
+]
