@@ -65,6 +65,10 @@ The E18/E19 measurement checks use prescribed fields to verify the Fourier phase
 side energies and extrema in serial and on two MPI ranks.
 They use the `unit` label. [Measurement checks](../experiments/E18E19_oblique_incidence_on_planar_dielectric_interface/test_measurements.cpp)
 
+The E20 reference check verifies the potential reflection and transmission coefficients
+and the two continuity conditions at the dielectric interface.
+It uses the `record` label. [Continuum reference check](../experiments/E20_field_free_potential_pulse_on_planar_dielectric_interface/test_analytic_reference.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |

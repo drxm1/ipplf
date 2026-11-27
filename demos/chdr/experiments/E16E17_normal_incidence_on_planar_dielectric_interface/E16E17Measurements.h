@@ -41,7 +41,7 @@ namespace chdr::experiments::e16e17 {
                 if (!std::isfinite(value))
                     ++nonfinite;
             if (nonfinite)
-                throw std::runtime_error("E16/E17 measurement contains nonfinite field data");
+                throw std::runtime_error("Experiment measurement contains nonfinite field data");
             return sums;
         }
     }  // namespace measurementDetail

@@ -103,9 +103,14 @@ namespace chdr::experiments::e16e17 {
     }
 
     /// Sample the specified dielectric at cell centers, with its other face at the periodic wrap.
-    inline auto materialMap(const Reference& reference) {
+    inline auto materialMap(double epsilon1, double epsilon2, double interfaceZ) {
         return material::TwoMaterialMap<material::PlanarSlab>{
-            {2, reference.zf_m, 10.0}, reference.epsilon2_m, reference.epsilon1_m};
+            {2, interfaceZ, 10.0}, epsilon2, epsilon1};
+    }
+
+    /// Read the material parameters from the continuum reference.
+    inline auto materialMap(const Reference& reference) {
+        return materialMap(reference.epsilon1_m, reference.epsilon2_m, reference.zf_m);
     }
 
     /// One physical target selects separate potential and reconstructed-field states.
@@ -122,16 +127,21 @@ namespace chdr::experiments::e16e17 {
     }
 
     /// Initial fields use the loaded state at -dt/2, as in the initial observation of E01.typ.
-    inline std::array<Checkpoint, 3> checkpoints(const Solver& solver, const Reference& reference) {
+    inline std::array<Checkpoint, 3> checkpoints(const Solver& solver, double incidentSpeed) {
         std::array<Checkpoint, 3> points{{{"initial", 0, 0, 0},
-                                          {"midpoint", 1.5 / reference.v1_m, 0, 0},
-                                          {"final", 3.0 / reference.v1_m, 0, 0}}};
+                                          {"midpoint", 1.5 / incidentSpeed, 0, 0},
+                                          {"final", 3.0 / incidentSpeed, 0, 0}}};
         for (unsigned index = 1; index < points.size(); ++index) {
             auto& point           = points[index];
             point.potentialStep_m = nearestStep(solver, Quantity::VectorPotential, point.target_m);
             point.fieldStep_m     = nearestStep(solver, Quantity::Electric, point.target_m);
         }
         return points;
+    }
+
+    /// Read the incident speed from the continuum reference.
+    inline std::array<Checkpoint, 3> checkpoints(const Solver& solver, const Reference& reference) {
+        return checkpoints(solver, reference.v1_m);
     }
 
     /// Require every run to include the full experiment's last required native sample.
