@@ -1,7 +1,6 @@
 /** @file run_experiment.cpp
  * @brief Propagate the six guided slab modes and record the measurements of E22.typ.
  */
-#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -85,14 +84,14 @@ namespace chdr::experiments::e22 {
     /// Append the exact observation indices and profile sampling stride to the solver record.
     void recordRun(Simulation& simulation, const input::ChdrYamlRunInput& request,
                    const simulation::ChdrCartesianGridSettings& grid, const Mode& mode, int steps,
-                   int every) {
+                   int every, int profileSamples) {
         auto description = output::describeRun("chdr-experiment-e22", grid, simulation.solver(),
                                                steps, "E22 " + mode.modeName() + " guided mode");
         recordReference(description.effective_m["analytic_reference"], mode);
-        description.effective_m["observations/every"]     = every;
-        description.effective_m["observations/last_step"] = steps;
-        description.effective_m["profile/every"]          = grid.cells_m[0] / 8;
-        description.effective_m["profile/samples"]        = steps / (grid.cells_m[0] / 8) + 1;
+        description.effective_m["observations/every"]             = every;
+        description.effective_m["observations/last_step"]         = steps;
+        description.effective_m["profile/every"]                  = grid.cells_m[0] / 8;
+        description.effective_m["profile/samples"]                = profileSamples;
         description.effective_m["material/relative_permittivity"] = Epsilon;
         description.effective_m["material/slab_cell_count"] =
             simulation.material().statistics().marked_m;
@@ -101,7 +100,7 @@ namespace chdr::experiments::e22 {
     }
 
     /** @brief Select observations and profile contributions solely by the completed step index.
-     * @details Long runs retain every 64th observation and average every third profile.
+     * @details Long runs record fields every 64th step and sample the profile every third step.
      * E22.meas02 requires that dense mean to avoid temporal aliasing of other mesh modes.
      * sample() derives the reconstructed field times from the solver's LevelContract.
      */
@@ -136,7 +135,7 @@ namespace chdr::experiments::e22 {
         advance(simulation, measurements, observations, cells, steps, every);
         measurements.writeProfile(std::filesystem::path(request.outputDirectory_m) / "profile.csv");
         observations.finish();
-        recordRun(simulation, request, grid, mode, steps, every);
+        recordRun(simulation, request, grid, mode, steps, every, measurements.profileSamples());
     }
 
     /** @brief Load a continuum mode in the periodic slab using the shared history loader.

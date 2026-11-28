@@ -145,7 +145,8 @@ namespace chdr::experiments::e22 {
         }
 
         /** @brief Reciprocal permittivity for the normal TM potential and electric field.
-         * @details E22-tm assigns the arithmetic mean of both limits on the interface.
+         * @details The text after E22-tm in E22.typ assigns the arithmetic mean
+         * of both limits on the interface.
          * Because \f$\varepsilon A_z\f$ and \f$\varepsilon E_z\f$ are continuous
          * [chew2014generalizedgauge, Eqs. (26), (28)], the multiplier there is
          * \f$(1+1/\varepsilon_r)/2\f$. A roundoff-sized tolerance recognizes interface

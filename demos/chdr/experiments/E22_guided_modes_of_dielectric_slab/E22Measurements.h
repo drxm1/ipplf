@@ -180,6 +180,9 @@ namespace chdr::experiments::e22 {
             return observation(step, electric, magnetic);
         }
 
+        /// Number of contributions accumulated into each layer mean.
+        int profileSamples() const { return profileCount_m; }
+
         /// Publish the mean once, after all prescribed profile samples have been accumulated.
         void writeProfile(const std::filesystem::path& path) {
             e18e19::outputDetail::onRoot(
@@ -329,7 +332,7 @@ namespace chdr::experiments::e22 {
         LayerTable layers_m;
         decltype(Kokkos::create_mirror_view(std::declval<LayerTable>())) hostLayers_m;
         std::vector<std::complex<double>> mean_m;
-        long long profileCount_m  = 0;
+        int profileCount_m        = 0;
         double referenceSquares_m = 0;
     };
 }  // namespace chdr::experiments::e22

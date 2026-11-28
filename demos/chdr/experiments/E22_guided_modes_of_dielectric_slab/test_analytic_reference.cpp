@@ -126,18 +126,31 @@ namespace {
                         2e-8, "magnetic potential curl");
     }
 
-    /// Verify the mean at the actual normal-component coordinates of each specified mesh.
+    /// Preserve the coordinate arithmetic of BoxSetup and E22Measurements at one interface.
+    void checkInterfaceCoordinates(const Mode& mode, chdr::LevelContract contract, int cells,
+                                   int cell) {
+        constexpr double Origin = 0;
+        const double spacing    = 1.0 / cells;
+        const double potentialOffset =
+            contract.positionOffset(chdr::Quantity::VectorPotential, 2)[2];
+        const double electricOffset = contract.positionOffset(chdr::Quantity::Electric, 2)[2];
+        const double cellCenter     = Origin + (cell + 0.5) * spacing;
+        const double loadedHeight   = cellCenter + potentialOffset * spacing - BoxLength / 2;
+        const double measuredHeight =
+            Origin + (cell + 0.5 + electricOffset) * spacing - BoxLength / 2;
+        expectClose(mode.normalInversePermittivity(loadedHeight), (1 + 1 / Epsilon) / 2, 0,
+                    "loaded normal-potential interface mean");
+        expectClose(mode.normalInversePermittivity(measuredHeight), (1 + 1 / Epsilon) / 2, 0,
+                    "measured normal-electric interface mean");
+    }
+
+    /// Verify both native normal-component coordinates on both interfaces of every mesh.
     void checkNativeInterfaces(const Mode& mode) {
         const chdr::LevelContract contract{chdr::EBReconstructionConvention::R2,
                                            chdr::SpatialDiscretization::Staggered};
-        const double offset = contract.positionOffset(chdr::Quantity::VectorPotential, 2)[2];
         for (int cells : {24, 48, 96, 192})
-            for (int numerator : {15, 17}) {
-                const int cell = numerator * cells / 2 - 1;
-                const double z = (cell + 0.5 + offset) / cells - BoxLength / 2;
-                expectClose(mode.normalInversePermittivity(z), (1 + 1 / Epsilon) / 2, 0,
-                            "native interface mean");
-            }
+            for (int numerator : {15, 17})
+                checkInterfaceCoordinates(mode, contract, cells, numerator * cells / 2 - 1);
     }
 
     /// Exercise all roots and both parities with the same matching and sampler checks.
