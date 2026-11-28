@@ -65,6 +65,10 @@ The E18/E19 measurement checks use prescribed fields to verify the Fourier phase
 side energies and extrema in serial and on two MPI ranks.
 They use the `unit` label. [Measurement checks](../experiments/E18E19_oblique_incidence_on_planar_dielectric_interface/test_measurements.cpp)
 
+The E22 reference check covers all six guided-mode frequencies,
+the matching conditions at both dielectric interfaces and the periodic seam.
+It uses the `record` label. [Guided-mode reference check](../experiments/E22_guided_modes_of_dielectric_slab/test_analytic_reference.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "core/input/RunInput.h"
@@ -28,7 +29,8 @@ namespace chdr::experiments::e18e19 {
     }
 
     /// Read the tangential resolution shared by the TE and TM refinement series.
-    inline int cellsPerPeriod(const input::ChdrYamlRunInput& request) {
+    inline int cellsPerPeriod(const input::ChdrYamlRunInput& request,
+                              const char* experiment = "E18/E19") {
         if (request.parameters_m.has_path("cells_per_period")) {
             const auto cells = request.parameters_m["cells_per_period"];
             if (cells.dtype().is_number() && cells.number_of_elements() == 1)
@@ -36,7 +38,8 @@ namespace chdr::experiments::e18e19 {
                     if (cells.to_float64() == allowed)
                         return allowed;
         }
-        throw std::invalid_argument("E18/E19 cells_per_period must be 24, 48, 96 or 192");
+        throw std::invalid_argument(std::string(experiment)
+                                    + " cells_per_period must be 24, 48, 96 or 192");
     }
 
     /// Each input specifies one full study level, with the fixed duration and all observations.
@@ -54,13 +57,11 @@ namespace chdr::experiments::e18e19 {
     }
 
     /// Cubic cells, two layers along y, and decomposition along the interface normal.
-    inline simulation::ChdrCartesianGridSettings makeGrid(int cells) {
+    inline simulation::ChdrCartesianGridSettings makeGrid(
+        int cells, int periodsZ = static_cast<int>(Reference::BOX_LENGTH_Z)) {
         const double spacing = 1.0 / cells;
-        return {{cells, 2, static_cast<int>(Reference::BOX_LENGTH_Z) * cells},
-                {spacing, spacing, spacing},
-                0,
-                {true, true, true},
-                2};
+        return {
+            {cells, 2, periodsZ * cells}, {spacing, spacing, spacing}, 0, {true, true, true}, 2};
     }
 
     /** @brief Select the time step prescribed by E18.typ, E19.typ, E18S.typ or E19S.typ.
@@ -91,12 +92,11 @@ namespace chdr::experiments::e18e19 {
         return steps;
     }
 
-    /// Vacuum occupies the lower part of the periodic box, up to the specified cell face.
-    inline auto materialMap() {
-        return material::TwoMaterialMap<material::PlanarSlab>{
-            {2, Reference::INTERFACE_Z, Reference::BOX_LENGTH_Z},
-            Reference::DIELECTRIC_EPSILON,
-            1.0};
+    /// Select the dielectric cell centers between two prescribed cell faces.
+    inline auto materialMap(double lowerZ  = Reference::INTERFACE_Z,
+                            double upperZ  = Reference::BOX_LENGTH_Z,
+                            double epsilon = Reference::DIELECTRIC_EPSILON) {
+        return material::TwoMaterialMap<material::PlanarSlab>{{2, lowerZ, upperZ}, epsilon, 1.0};
     }
 
     /// Save the initial state and each successive quarter of the prescribed duration.

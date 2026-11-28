@@ -28,13 +28,14 @@
 namespace chdr::experiments::e18e19 {
     namespace outputDetail {
         /// Broadcast one rank-zero failure before any rank enters another observation.
-        inline void broadcastFailure(std::string failure, MPI_Comm communicator) {
+        inline void broadcastFailure(std::string failure, MPI_Comm communicator,
+                                     const char* experiment = "E18/E19") {
             int length = static_cast<int>(failure.size());
             MPI_Bcast(&length, 1, MPI_INT, 0, communicator);
             failure.resize(length);
             if (length > 0) {
                 MPI_Bcast(failure.data(), length, MPI_CHAR, 0, communicator);
-                throw std::runtime_error("E18/E19 output failed: " + failure);
+                throw std::runtime_error(std::string(experiment) + " output failed: " + failure);
             }
         }
 
@@ -43,7 +44,7 @@ namespace chdr::experiments::e18e19 {
          * This follows the collective file publication used by RunRecord and FieldOutput.
          */
         template <class Action>
-        void onRoot(MPI_Comm communicator, Action action) {
+        void onRoot(MPI_Comm communicator, Action action, const char* experiment = "E18/E19") {
             int rank = 0;
             MPI_Comm_rank(communicator, &rank);
             std::string failure;
@@ -54,7 +55,7 @@ namespace chdr::experiments::e18e19 {
                     failure = error.what();
                 }
             }
-            broadcastFailure(failure, communicator);
+            broadcastFailure(failure, communicator, experiment);
         }
 
         /// Open one table with enough decimal digits to recover every stored double.

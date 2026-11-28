@@ -50,8 +50,8 @@ namespace chdr::experiments::e15 {
     }
 
     /// Project owned components onto the complex spatial mode and normalize after MPI summation.
-    template <class Field>
-    Kokkos::complex<double> fit(Field& field, Basis basis) {
+    template <class Field, class SpatialBasis>
+    Kokkos::complex<double> fit(Field& field, SpatialBasis basis) {
         const auto view = field.getView();
         double sums[3]{};
         Kokkos::parallel_reduce(
@@ -70,9 +70,19 @@ namespace chdr::experiments::e15 {
         return {2 * sums[0] / sums[2], 2 * sums[1] / sums[2]};
     }
 
-    /// Sum the pointwise residual squared directly to retain errors near machine precision.
-    template <class Field>
-    double residualSquares(Field& field, Basis basis, Kokkos::complex<double> coefficient) {
+    /// Preserve the unweighted field norm used by the homogeneous experiment.
+    struct UnitWeight {
+        KOKKOS_INLINE_FUNCTION double operator()(int, int, int, unsigned) const { return 1; }
+    };
+
+    /** @brief Sum the pointwise residual squared before the MPI reduction.
+     * @details A component weight permits the energy norm of a dielectric interface.
+     * The default retains E15's unweighted norm. The fitted field is subtracted before
+     * squaring, as in E15.meas03, to retain errors near machine precision.
+     */
+    template <class Field, class SpatialBasis, class Weight = UnitWeight>
+    double residualSquares(Field& field, SpatialBasis basis, Kokkos::complex<double> coefficient,
+                           Weight weight = {}) {
         const auto view = field.getView();
         double sum      = 0;
         Kokkos::parallel_reduce(
@@ -81,7 +91,7 @@ namespace chdr::experiments::e15 {
                 for (unsigned d = 0; d < 3; ++d) {
                     const double difference =
                         view(i, j, k)[d] - (coefficient * basis(i, j, k, d)).real();
-                    squares += difference * difference;
+                    squares += weight(i, j, k, d) * difference * difference;
                 }
             },
             sum);
