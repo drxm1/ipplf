@@ -1,0 +1,5 @@
+schema_version: 1
+case: E23
+units: {system: normalized}
+parameters: {cells_per_period: 48, mode: TE0, gap_twelfths: 1}
+output: {directory: E23-TE0-g1of12-n48}

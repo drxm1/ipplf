@@ -19,6 +19,33 @@ namespace chdr::experiments::e22 {
     constexpr double SlabThickness = 1.0;
     constexpr double BoxLength     = 16.0;
 
+    /** @brief Form the TE or TM field amplitudes from a guided-mode profile.
+     * @details E22-te and E22-tm use \f$\cos\psi\mapsto e^{i\psi}\f$ and
+     * \f$\sin\psi\mapsto-i e^{i\psi}\f$. The field identities are
+     * [chew2014generalizedgauge, Eqs. (5)-(6)]. E23 uses the same fields with
+     * its two-slab profile and its four material interfaces.
+     */
+    template <class Reference>
+    KOKKOS_INLINE_FUNCTION Kokkos::complex<double> guidedFieldAmplitude(const Reference& mode,
+                                                                        bool electric, double z,
+                                                                        unsigned component) {
+        const double value = mode.profile(z);
+        if (mode.tm_m) {
+            if (!electric)
+                return {component == 1 ? value : 0, 0};
+            if (component == 0)
+                return {0, -mode.weightedDerivative(z) / mode.omega_m};
+            return {
+                component == 2 ? -KX * value * mode.normalInversePermittivity(z) / mode.omega_m : 0,
+                0};
+        }
+        if (electric)
+            return {component == 1 ? value : 0, 0};
+        if (component == 0)
+            return {0, mode.profileDerivative(z) / mode.omega_m};
+        return {component == 2 ? KX * value / mode.omega_m : 0, 0};
+    }
+
     /** @brief Evaluate the mode condition without tangent or cotangent poles.
      * @details E22.typ, E22-mode-condition, follows from the continuity of tangential
      * A and B and normal \f$\varepsilon\mathbf A\f$
@@ -174,20 +201,7 @@ namespace chdr::experiments::e22 {
          */
         KOKKOS_INLINE_FUNCTION Complex fieldAmplitude(bool electric, double z,
                                                       unsigned component) const {
-            const double value = profile(z);
-            if (tm_m) {
-                if (!electric)
-                    return {component == 1 ? value : 0, 0};
-                if (component == 0)
-                    return {0, -weightedDerivative(z) / omega_m};
-                return {component == 2 ? -KX * value * normalInversePermittivity(z) / omega_m : 0,
-                        0};
-            }
-            if (electric)
-                return {component == 1 ? value : 0, 0};
-            if (component == 0)
-                return {0, profileDerivative(z) / omega_m};
-            return {component == 2 ? KX * value / omega_m : 0, 0};
+            return guidedFieldAmplitude(*this, electric, z, component);
         }
 
         /// Sample a complex field component at the supplied physical position and time.

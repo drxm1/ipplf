@@ -56,8 +56,9 @@ namespace chdr::experiments::e22 {
         }
 
         /// Sample each component's z amplitude once, including the prescribed interface mean.
+        template <class Reference>
         inline Table makeAmplitudes(Field& field, LevelContract contract, Quantity quantity,
-                                    const Mode& mode) {
+                                    const Reference& mode) {
             const auto local    = field.getLayout().getLocalNDIndex();
             const double origin = field.get_mesh().getOrigin()[2];
             const double h      = field.get_mesh().getMeshSpacing()[2];
@@ -77,8 +78,9 @@ namespace chdr::experiments::e22 {
         }
 
         /// Construct the separable reference used by the existing E15 projection and residual.
+        template <class Reference>
         inline Basis makeBasis(Field& field, LevelContract contract, Quantity quantity,
-                               const Mode& mode) {
+                               const Reference& mode) {
             return {makePhases(field, contract, quantity),
                     makeAmplitudes(field, contract, quantity, mode), field.getNghost()};
         }

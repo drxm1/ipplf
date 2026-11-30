@@ -116,8 +116,12 @@ Use one for $0<z<L/2$, zero for $-L/2<z<0$, and one half on the two dividing pla
 The sampled fraction in the receiving half is $P_j=1-U_(R,j)/U_j$.
 Report the smallest and largest measured and reference $P_j$,
 and the maximum of $abs(P_j^"num" - P_j^"ref")$ at matched times.
-Also report the energy fraction in the receiving *dielectric slab* at the time of the
-sampled reference maximum (earliest in case of a tie). Use the same weights with the
+To separate a late arrival from too little or too much energy arriving,
+also give $max_j P_j^"num" - max_j P_j^"ref"$ with its sign.
+Report the energy fraction in the receiving *dielectric slab* at the sampled maximum of $P^"ref"$
+in the first cycle ($t_j<T$, earliest in case of a tie). Retain the same quantities at the
+full-run maximum and the independent numerical and reference maxima of the slab fraction.
+Use the same weights with the
 plane pair $-b,-a$ bounding that slab. This distinguishes energy in the material from energy in the vacuum.
 Neither regional sum measures the flux through the central gap alone.
 
@@ -139,6 +143,13 @@ Give the finest-pair convergence order $log_2(abs(e_(48)/e_(96)))$ where defined
 and mark sign changes, zero errors and unresolved fits.
 The accuracy targets for the finest grid are 1% in frequency splitting and one percentage point
 in the time-dependent transfer fraction. Report any non-decreasing error and the largest whole-box energy drift.
+Compare the signed peak-amount error separately with one percentage point.
 The two-cell gap and the near-cutoff pair stay in the comparison if either misses a target.
 These results concern freely evolving coupled modes. A three-layer transmission coefficient for
 an incident wave or a decay length at the prescribed frequency of a moving charge needs a separate measurement.
+
+*Analysis clarification, 30 November 2026, before the runs.*
+The maximum at matched times includes phase drift over both cycles.
+The two independent maxima measure the amount transferred even when the arrival is late.
+Sampling can put the larger of two successive reference peaks in either cycle.
+The first-cycle slab value compares the same transfer on every mesh.
