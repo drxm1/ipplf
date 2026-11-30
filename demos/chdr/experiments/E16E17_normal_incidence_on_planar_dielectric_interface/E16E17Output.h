@@ -85,15 +85,22 @@ namespace chdr::experiments::e16e17 {
          * The line uses the lower central transverse cell and the global longitudinal index.
          */
         template <class Field>
-        auto position(Field& field, LevelContract contract, Quantity quantity, int k) {
+        auto position(Field& field, LevelContract contract, Quantity quantity,
+                      unsigned cartesianComponent, int k) {
             const auto h = field.get_mesh().getMeshSpacing(), origin = field.get_mesh().getOrigin();
             const auto global = field.getLayout().getDomain();
-            const auto offset = contract.positionOffset(quantity, component(quantity));
+            const auto offset = contract.positionOffset(quantity, cartesianComponent);
             const int i       = global[0].first() + global[0].length() / 2 - 1;
             const int j       = global[1].first() + global[1].length() / 2 - 1;
             return std::array<double, 3>{origin[0] + (i + 0.5 + offset[0]) * h[0],
                                          origin[1] + (j + 0.5 + offset[1]) * h[1],
                                          origin[2] + (k + 0.5 + offset[2]) * h[2]};
+        }
+
+        /// Retain the E16/E17 channel selection for existing profile callers.
+        template <class Field>
+        auto position(Field& field, LevelContract contract, Quantity quantity, int k) {
+            return position(field, contract, quantity, component(quantity), k);
         }
     }  // namespace outputDetail
 
@@ -116,7 +123,7 @@ namespace chdr::experiments::e16e17 {
             if (rank_m != 0)
                 return;
             if (!std::isfinite(value))
-                throw std::runtime_error("E16/E17 measurement CSV contains a nonfinite value");
+                throw std::runtime_error("measurement CSV contains a nonfinite value");
             file_m << quantity << ',' << checkpoint << ',' << target << ',' << step << ',' << time
                    << ',' << value << '\n';
             file_m.flush();
@@ -133,10 +140,12 @@ namespace chdr::experiments::e16e17 {
         std::ofstream file_m;
     };
 
-    /** @brief Write Ax, Ex and R2 By along the native longitudinal line of E01.
+    /** @brief Write native components along the longitudinal line of E01.
      * @details The analytic reference uses each component's actual coordinate and time.
      * No field interpolation or reconstruction occurs here. Only the extracted line
      * is copied to the host. The full-domain arrays remain in their own memory space.
+     * write() selects E16/E17's Ax, Ex and R2 By channels. writeComponent() accepts
+     * an explicit channel and reference sampler for other experiment profiles.
      * @pre The output directory has already been prepared collectively.
      */
     template <class Reference = E16E17AnalyticContinuumReferenceSampler>
@@ -159,9 +168,30 @@ namespace chdr::experiments::e16e17 {
                    long long step, double time) {
             const unsigned slot =
                 outputDetail::component(quantity) + (quantity == Quantity::VectorPotential ? 1 : 0);
-            const auto values = outputDetail::gatherLine(field, slot);
+            const auto sample = [](const Reference& reference, Quantity channel,
+                                   const std::array<double, 3>& point, double actualTime,
+                                   unsigned component) {
+                return measurementDetail::referenceValue(reference, channel, point[0], point[1],
+                                                         point[2], actualTime, component);
+            };
+            writeComponent(field, quantity, outputDetail::component(quantity), slot,
+                           outputDetail::name(quantity), checkpoint, target, step, time, sample);
+        }
+
+        /** @brief Gather and write one explicitly selected native component.
+         * @details cartesianComponent selects the LevelContract placement. storedComponent
+         * selects the array entry, accounting for scalar potential in entry zero.
+         * sample receives the reference, quantity, position, actual time and Cartesian index.
+         * All ranks participate in the gather. Rank zero evaluates the reference and writes.
+         */
+        template <class Field, class ReferenceSample>
+        void writeComponent(Field& field, Quantity quantity, unsigned cartesianComponent,
+                            unsigned storedComponent, const char* name, const char* checkpoint,
+                            double target, long long step, double time, ReferenceSample sample) {
+            const auto values = outputDetail::gatherLine(field, storedComponent);
             if (rank_m == 0) {
-                writeRows(field, quantity, checkpoint, target, step, time, values);
+                writeRows(field, quantity, cartesianComponent, name, checkpoint, target, step, time,
+                          values, sample);
                 file_m.flush();
             }
         }
@@ -174,21 +204,21 @@ namespace chdr::experiments::e16e17 {
 
     private:
         /// Write one row per global longitudinal cell, preserving the periodic endpoint sample.
-        template <class Field>
-        void writeRows(Field& field, Quantity quantity, const char* checkpoint, double target,
-                       long long step, double time, const std::vector<double>& values) {
+        template <class Field, class ReferenceSample>
+        void writeRows(Field& field, Quantity quantity, unsigned cartesianComponent,
+                       const char* name, const char* checkpoint, double target, long long step,
+                       double time, const std::vector<double>& values, ReferenceSample sample) {
             const int firstZ = field.getLayout().getDomain()[2].first();
             for (std::size_t index = 0; index < values.size(); ++index) {
-                const int k        = firstZ + static_cast<int>(index);
-                const auto point   = outputDetail::position(field, contract_m, quantity, k);
-                const double exact = measurementDetail::referenceValue(
-                    reference_m, quantity, point[0], point[1], point[2], time,
-                    outputDetail::component(quantity));
+                const int k = firstZ + static_cast<int>(index);
+                const auto point =
+                    outputDetail::position(field, contract_m, quantity, cartesianComponent, k);
+                const double exact = sample(reference_m, quantity, point, time, cartesianComponent);
                 if (!std::isfinite(values[index]) || !std::isfinite(exact))
-                    throw std::runtime_error("E16/E17 profile contains a nonfinite sample");
-                file_m << outputDetail::name(quantity) << ',' << checkpoint << ',' << target << ','
-                       << step << ',' << time << ',' << k << ',' << point[0] << ',' << point[1]
-                       << ',' << point[2] << ',' << values[index] << ',' << exact << '\n';
+                    throw std::runtime_error("profile contains a nonfinite sample");
+                file_m << name << ',' << checkpoint << ',' << target << ',' << step << ',' << time
+                       << ',' << k << ',' << point[0] << ',' << point[1] << ',' << point[2] << ','
+                       << values[index] << ',' << exact << '\n';
             }
         }
 
