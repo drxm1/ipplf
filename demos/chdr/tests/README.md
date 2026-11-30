@@ -73,6 +73,10 @@ It uses the `record` label. [Continuum reference check](../experiments/E20_field
 and that the difference energy is assigned to the correct side of the interface.
 [E21 comparison check](../experiments/E21_planar_dielectric_interface_through_open_faces/test_comparison.cpp)
 
+The E22 reference check covers all six guided-mode frequencies,
+the matching conditions at both dielectric interfaces and the periodic seam.
+It uses the `record` label. [Guided-mode reference check](../experiments/E22_guided_modes_of_dielectric_slab/test_analytic_reference.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |

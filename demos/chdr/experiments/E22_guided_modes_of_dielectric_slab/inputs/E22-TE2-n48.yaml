@@ -1,0 +1,5 @@
+schema_version: 1
+case: E22
+units: {system: normalized}
+parameters: {cells_per_period: 48, mode: TE2}
+output: {directory: E22-TE2-n48}

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <mpi.h>
 #include <stdexcept>
+#include <string>
 
 #include "core/base/LevelContract.h"
 #include "core/material/MaterialOwner.h"
@@ -21,14 +22,16 @@ namespace chdr::experiments::e18e19 {
         /// Combine owned-cell sums before taking magnitudes, and reject invalid data on all ranks.
         template <std::size_t Count>
         std::array<double, Count> globalSums(std::array<double, Count> sums,
-                                             std::uint64_t nonfinite, MPI_Comm communicator) {
+                                             std::uint64_t nonfinite, MPI_Comm communicator,
+                                             const char* experiment = "E18/E19") {
             MPI_Allreduce(MPI_IN_PLACE, sums.data(), Count, MPI_DOUBLE, MPI_SUM, communicator);
             MPI_Allreduce(MPI_IN_PLACE, &nonfinite, 1, MPI_UINT64_T, MPI_SUM, communicator);
             for (double value : sums)
                 if (!std::isfinite(value))
                     ++nonfinite;
             if (nonfinite)
-                throw std::runtime_error("E18/E19 measurement contains nonfinite field data");
+                throw std::runtime_error(std::string(experiment)
+                                         + " measurement contains nonfinite field data");
             return sums;
         }
 
@@ -214,7 +217,7 @@ namespace chdr::experiments::e18e19 {
     template <class Field>
     std::array<double, 2> measureSideEnergy(Field& electric, Field& magnetic,
                                             const material::MaterialOwner& owner, bool tm,
-                                            double interfaceZ) {
+                                            double interfaceZ, const char* experiment = "E18/E19") {
         const auto electricView = electric.getView(), magneticView = magnetic.getView();
         const auto epsilon   = measurementDetail::energyPermittivity(owner, tm);
         const auto h         = electric.get_mesh().getMeshSpacing();
@@ -245,7 +248,8 @@ namespace chdr::experiments::e18e19 {
                     energy2 += energy;
             },
             sums[0], sums[1], nonfinite);
-        sums = measurementDetail::globalSums(sums, nonfinite, electric.getLayout().comm);
+        sums =
+            measurementDetail::globalSums(sums, nonfinite, electric.getLayout().comm, experiment);
         for (double& energy : sums)
             energy *= 0.5 * h[0] * h[1] * h[2];
         return sums;

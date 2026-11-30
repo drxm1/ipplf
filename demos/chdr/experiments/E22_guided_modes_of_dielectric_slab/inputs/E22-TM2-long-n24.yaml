@@ -1,0 +1,6 @@
+schema_version: 1
+case: E22
+units: {system: normalized}
+parameters: {cells_per_period: 24, mode: TM2}
+run: {steps: 1000000}
+output: {directory: E22-TM2-long-n24}
