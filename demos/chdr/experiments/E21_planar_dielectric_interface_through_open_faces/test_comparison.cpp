@@ -10,6 +10,7 @@
 #include "core/material/PlanarSlab.h"
 #include "core/solver/BoxSetup.h"
 #include "experiments/E21_planar_dielectric_interface_through_open_faces/E21Measurements.h"
+#include "experiments/E21_planar_dielectric_interface_through_open_faces/E21MoviePlane.h"
 
 namespace {
     using namespace chdr;
@@ -28,6 +29,29 @@ namespace {
                 if (i == shift + 2 && j == shift + 2 && k == shift + 2)
                     view(i, j, k)[1] = second;
             });
+    }
+
+    /** @brief Check one frame of the plane output with the same two samples.
+     * @details Only the y component lies in the central cell layer, in the cell (2, 2).
+     * Its permittivity is 4, so the difference density is \f$\tfrac12\cdot4\cdot2^2=8\f$
+     * and the field density \f$\tfrac12\cdot4\cdot3^2=18\f$. Every other cell of the frame
+     * is zero. A wrong layer, reference offset or density factor changes these values.
+     */
+    void checkPlaneFrame(auto& small, auto& reference, const material::MaterialOwner& owner) {
+        const PlaneFrame frame{makeDifferenceMap(small.getE()), makeDifferenceMap(small.getE())};
+        samplePlane(small.getE(), small.getB(), reference.getE(), reference.getB(), owner, 2,
+                    frame);
+        const auto field = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, frame.field_m);
+        const auto difference =
+            Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, frame.difference_m);
+        double others = 0;
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 4; ++i)
+                if (i != 2 || j != 2)
+                    others += field(i, j) + difference(i, j);
+        if (std::abs(field(2, 2) - 18.0) > 1e-13 || std::abs(difference(2, 2) - 8.0) > 1e-13
+            || others != 0)
+            throw std::runtime_error("E21 plane frame has a wrong layer, offset or density");
     }
 
     /** @brief Compare two isolated electric samples across the dielectric interface.
@@ -56,6 +80,7 @@ namespace {
             || std::abs(result.difference_m[0] - 0.8) > 1e-13
             || std::abs(result.difference_m[1] - 8.0) > 1e-13)
             throw std::runtime_error("E21 comparison offset or side energy is incorrect");
+        checkPlaneFrame(small, reference, owner);
     }
 }  // namespace
 

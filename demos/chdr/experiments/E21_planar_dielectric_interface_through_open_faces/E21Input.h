@@ -34,6 +34,20 @@ namespace chdr::experiments::e21 {
         throw std::invalid_argument("E21 cells_per_w must be 8, 12 or 18");
     }
 
+    /** @brief Check the options of the plane output for a video.
+     * @details E21.typ, "Additional output for a video", fixes the saved steps as step zero,
+     * a cadence and the last compared step. The input may therefore only switch the
+     * output on and change the cadence.
+     */
+    inline void validateMoviePlane(const input::ChdrYamlRunInput& request) {
+        if (!request.observations_m.contains("movie_plane"))
+            return;
+        const auto& movie = request.observations_m.at("movie_plane");
+        if (movie.first_m || movie.last_m || movie.includeFinal_m
+            || (movie.every_m && *movie.every_m <= 0))
+            throw std::invalid_argument("E21 movie_plane accepts enabled and a positive every");
+    }
+
     /// Keep every case parameter and observation fixed by the accepted specification.
     inline void validateInput(const input::ChdrYamlRunInput& request) {
         if ((request.caseName_m != "E21" && request.caseName_m != "E21-M"
@@ -43,10 +57,11 @@ namespace chdr::experiments::e21 {
             throw std::invalid_argument("E21 requires its named case, normalized units and output");
         try {
             input::validateParameters(request, {"cells_per_w"});
-            input::validateObservationNames(request, {});
+            input::validateObservationNames(request, {"movie_plane"});
         } catch (const std::invalid_argument& error) {
             throw std::invalid_argument(std::string("E21 input: ") + error.what());
         }
+        validateMoviePlane(request);
         cellsPerW(request);
     }
 

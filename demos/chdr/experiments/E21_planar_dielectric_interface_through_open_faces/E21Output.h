@@ -16,6 +16,7 @@
 #include "experiments/E16E17_normal_incidence_on_planar_dielectric_interface/E16E17Output.h"
 #include "experiments/E21_planar_dielectric_interface_through_open_faces/E21Box.h"
 #include "experiments/E21_planar_dielectric_interface_through_open_faces/E21Input.h"
+#include "experiments/E21_planar_dielectric_interface_through_open_faces/E21MoviePlane.h"
 
 namespace chdr::experiments::e21 {
     /** @brief Write one energy per step with its R2 field time.
@@ -127,12 +128,13 @@ namespace chdr::experiments::e21 {
         INITIAL_PULSE.profile_m.record(pulseNode);
     }
 
-    /// Publish the common run identity and E21 metadata after both CSV files have closed.
+    /// Publish the common run identity and E21 metadata after all output files have closed.
     template <class Solver>
     void recordRun(const input::ChdrYamlRunInput& request,
                    const simulation::ChdrCartesianGridSettings& smallGrid, const Solver& solver,
                    const StepSchedule& schedule, int firstNonzeroBoundaryStep, double initialEnergy,
-                   double peakInitialEnergyDensity, double referenceTimeStep) {
+                   double peakInitialEnergyDensity, double referenceTimeStep,
+                   const MoviePlane& movie) {
         if (firstNonzeroBoundaryStep < 0 || !std::isfinite(initialEnergy) || initialEnergy <= 0
             || !std::isfinite(peakInitialEnergyDensity) || peakInitialEnergyDensity <= 0)
             throw std::runtime_error("E21 has no valid boundary step or initial normalization");
@@ -142,6 +144,7 @@ namespace chdr::experiments::e21 {
         recordReferenceBox(description, cellsPerW(request), schedule, firstNonzeroBoundaryStep,
                            referenceTimeStep);
         recordMeasurements(description, request, initialEnergy, peakInitialEnergyDensity);
+        movie.record(description);
         output::writeRunRecord(request.outputDirectory_m, request, description,
                                solver.A_n.getLayout().comm);
     }

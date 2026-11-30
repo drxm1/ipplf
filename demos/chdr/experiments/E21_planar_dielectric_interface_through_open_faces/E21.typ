@@ -318,6 +318,36 @@ The inputs are `E21-n8.yaml` to `E21-V-n18.yaml`. Each run writes the following 
   ],
 )
 
+== Additional output for a video
+// Requested by the user on 2026-11-30, after the runs of E21. The archived runs are not changed.
+The maps of E21.meas02 hold the largest value over the compared interval, so they do not show which way the added field travels.
+For a video, the inputs `E21-movie-n18.yaml`, `E21-M-movie-n18.yaml` and `E21-V-movie-n18.yaml` repeat the three runs of the finest level
+with the additional observation `movie_plane`.
+At step 0, at every second step and at $n_"c"$, the program saves two densities for every cell $bold(i) = (i, j, k_0)$ of the layer of E21.meas02:
+the density $u_(Delta,bold(i))^(n-1/2)$ of E21.meas02, and the same density of the field of the small box,
+$
+  u_bold(i)^("S",n-1/2) = 1/2 sum_c
+    (epsilon_(c,bold(i)+bold(delta)_c^E) abs(E_(c,bold(i)+bold(delta)_c^E)^("S",n-1/2))^2
+     + abs(B_(c,bold(i)+bold(delta)_c^B)^("S",n-1/2))^2).
+$
+
+#table(
+  columns: (1fr, 4fr),
+  inset: 6pt,
+  align: left + top,
+  stroke: 0.5pt,
+  [`movie_plane.bin`],
+  [
+    For each saved step first the values of $u^"S"$ and then those of $u_Delta$, as 64-bit floating-point numbers in the byte order of the machine,
+    with $j$ as the outer and $i$ as the inner index. The cells are those of `difference_map.csv`.
+  ],
+  [`movie_frames.csv`], [One row per saved step with the columns `frame`, `step` and `time`. The time is that of the R2 fields.],
+  [`run.json`], [Under `effective.movie_plane` the two file names, the number of cells along $x$ and $y$ and the number of saved steps.],
+)
+The other files of these runs are those of E21.
+We check that `measurements.csv` and `difference_map.csv` are identical to the files of the archived runs, so that the video shows the archived experiment.
+The video shows $u^"S"\/u_0^"max"$ and $u_Delta\/u_0^"max"$ of the three cases against time, on logarithmic color scales that do not change during the video.
+
 == Experiment E21 analysis
 We check @E21-independence on every run.
 For each case and level we report the largest $F_Delta$ of the compared interval, and $F_(Delta,1)$ and $F_(Delta,2)$ at $n_"c"$.

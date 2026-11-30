@@ -36,3 +36,15 @@ E21-n8 continues in the small box to step 100000.
 
 The reference energies cover the cells of the small box.
 The output contains the energies and densities before normalization.
+
+The three inputs `E21-movie-n18.yaml`, `E21-M-movie-n18.yaml` and `E21-V-movie-n18.yaml` repeat the runs of level 18
+with the observation `movie_plane` (E21.typ, "Additional output for a video").
+They write the files above and two more.
+
+| File | Contents |
+|---|---|
+| `movie_plane.bin` | For step 0, every second step and the last compared step: the energy density of the small-box field and then the difference energy density, in the cell layer of `difference_map.csv`. The values are 64-bit floating-point numbers in the byte order of the machine, with `j` as the outer and `i` as the inner index. |
+| `movie_frames.csv` | The step index and the R2 field time of each saved step. |
+
+`run.json` records the number of cells along `x` and `y` and the number of saved steps under `effective.movie_plane`.
+Without the observation `movie_plane` the executable writes neither file.

@@ -10,6 +10,7 @@
 #include "core/input/Application.h"
 #include "experiments/E21_planar_dielectric_interface_through_open_faces/E21Box.h"
 #include "experiments/E21_planar_dielectric_interface_through_open_faces/E21Measurements.h"
+#include "experiments/E21_planar_dielectric_interface_through_open_faces/E21MoviePlane.h"
 #include "experiments/E21_planar_dielectric_interface_through_open_faces/E21Output.h"
 
 namespace chdr::experiments::e21 {
@@ -41,9 +42,10 @@ namespace chdr::experiments::e21 {
     /** @brief Observe both R2 states at the completed solve count of the small box.
      * @details E21.typ defines the reference energy on the cells of the small box.
      * The map starts with step one. The boundary scan includes the loaded histories.
+     * The optional plane output for a video reads the same two R2 states.
      */
     void observePair(Simulation& small, Simulation& reference, int margin, const DifferenceMap& map,
-                     MeasurementCsv& csv, ReferenceRecord& record) {
+                     MeasurementCsv& csv, ReferenceRecord& record, MoviePlane& movie) {
         auto& state    = small.solver();
         auto& other    = reference.solver();
         const int step = static_cast<int>(state.completedSolves());
@@ -53,6 +55,7 @@ namespace chdr::experiments::e21 {
             state.electricField(), state.magneticField(), other.electricField(),
             other.magneticField(), small.material(), margin, meshInterfaceX(false), map, step > 0);
         saveComparison(sums, step, state.labelTime(Quantity::Electric, step), csv, record);
+        movie.observe(small, reference, margin);
         if (record.firstNonzeroStep_m < 0 && boundaryPotentialsNonzero(other.A_n, other.A_nm1))
             record.firstNonzeroStep_m = step;
     }
@@ -62,13 +65,14 @@ namespace chdr::experiments::e21 {
      * Allocation and sampling of the initial conditions precede the timing.
      */
     void advancePair(Simulation& small, Simulation& reference, int margin, int comparisonSteps,
-                     const DifferenceMap& map, MeasurementCsv& csv, ReferenceRecord& record) {
-        observePair(small, reference, margin, map, csv, record);
+                     const DifferenceMap& map, MeasurementCsv& csv, ReferenceRecord& record,
+                     MoviePlane& movie) {
+        observePair(small, reference, margin, map, csv, record, movie);
         Kokkos::Timer timer;
         for (int step = 1; step <= comparisonSteps; ++step) {
             small.advance();
             reference.advance();
-            observePair(small, reference, margin, map, csv, record);
+            observePair(small, reference, margin, map, csv, record, movie);
         }
         std::cout << "E21 paired seconds/step " << timer.seconds() / comparisonSteps
                   << ", comparison_steps " << comparisonSteps << ", first_nonzero_boundary_step "
@@ -78,7 +82,8 @@ namespace chdr::experiments::e21 {
 
     /// Release the reference after its last observation. Only the slice and four scalars survive.
     ReferenceRecord compareBoxes(Simulation& small, const input::ChdrYamlRunInput& request,
-                                 const StepSchedule& steps, MeasurementCsv& csv) {
+                                 const StepSchedule& steps, MeasurementCsv& csv,
+                                 MoviePlane& movie) {
         const int level = cellsPerW(request);
         auto reference  = makeBox(level, true, request.caseName_m);
         ReferenceRecord record;
@@ -88,7 +93,7 @@ namespace chdr::experiments::e21 {
                 "E21 small and reference solvers selected different time steps");
         auto map = makeDifferenceMap(small.solver().electricField());
         advancePair(small, *reference, MARGIN_WIDTHS * level, steps.comparisonSteps_m, map, csv,
-                    record);
+                    record, movie);
         reference.reset();
         writeDifferenceMap(request.outputDirectory_m, map, level);
         std::cout << "E21 initial_energy " << record.initialEnergy_m
@@ -131,12 +136,14 @@ namespace chdr::experiments::e21 {
         const auto steps = stepSchedule(request, small->solver());
         MeasurementCsv csv(request.outputDirectory_m, MPI_COMM_WORLD);
         std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
-        const auto record = compareBoxes(*small, request, steps, csv);
+        MoviePlane movie(request, small->solver().electricField(), steps.comparisonSteps_m);
+        const auto record = compareBoxes(*small, request, steps, csv, movie);
+        movie.finish();
         finishSmallBox(*small, steps, csv);
         csv.finish();
         recordRun(request, makeGrid(cellsPerW(request), false), small->solver(), steps,
                   record.firstNonzeroStep_m, record.initialEnergy_m, record.peakDensity_m,
-                  record.timeStep_m);
+                  record.timeStep_m, movie);
     }
 }  // namespace chdr::experiments::e21
 
