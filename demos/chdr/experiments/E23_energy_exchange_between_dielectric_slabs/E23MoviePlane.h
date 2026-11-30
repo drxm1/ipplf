@@ -310,7 +310,7 @@ namespace chdr::experiments::e23 {
         }
 
         /// Store enough geometry to locate each saved scalar sample without a cell-center guess.
-        void recordCoordinates(conduit_cpp::Node node) const {
+        void recordCoordinates(conduit_cpp::Node& node) const {
             node["cells_x"]               = cellsX_m;
             node["layers_z"]              = layersZ_m;
             node["normal_stride"]         = movieDetail::NormalStride;
@@ -328,7 +328,7 @@ namespace chdr::experiments::e23 {
         }
 
         /// Describe the physical target times whose nearest completed steps were saved.
-        void recordTimelines(conduit_cpp::Node node) const {
+        void recordTimelines(conduit_cpp::Node& node) const {
             node["beat_frames"]     = 241;
             node["carrier_frames"]  = 49;
             node["mean_omega"]      = meanOmega_m;
