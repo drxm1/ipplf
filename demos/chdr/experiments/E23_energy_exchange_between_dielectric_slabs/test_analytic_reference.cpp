@@ -12,6 +12,7 @@
 
 #include "core/base/LevelContract.h"
 #include "experiments/E23_energy_exchange_between_dielectric_slabs/E23Mode.h"
+#include "experiments/E23_energy_exchange_between_dielectric_slabs/E23MoviePlane.h"
 
 namespace {
     using namespace chdr::experiments::e23;
@@ -231,6 +232,27 @@ namespace {
             }
     }
 
+    /// Check the shared initial frame, both native-time schedules, and a rank starting on odd k.
+    void checkMovieSelection() {
+        const Pair pair(false, 0, 1.0 / 12);
+        const double dt = 0.99 / (96 * std::sqrt(3.0)), first = -dt / 2;
+        const int last =
+            12 * static_cast<int>(std::ceil((2 * pair.exchangePeriod() - first) / (12 * dt)));
+        const auto frames = movieDetail::frameSchedule(pair, last, dt, first);
+        int beat = 0, carrier = 0;
+        long long previous = -1;
+        for (const auto& frame : frames) {
+            if (frame.step_m <= previous || (frame.beatIndex_m >= 0 && frame.beatIndex_m != beat++)
+                || (frame.carrierIndex_m >= 0 && frame.carrierIndex_m != carrier++))
+                throw std::runtime_error("E23 omitted or duplicated a movie sample");
+            previous = frame.step_m;
+        }
+        if (beat != 241 || carrier != 49 || frames.front().step_m != 0 || previous != last
+            || frames.front().beatIndex_m != 0 || frames.front().carrierIndex_m != 0
+            || movieDetail::selectedLayers(3, 5) != std::array<int, 2>{4, 2})
+            throw std::runtime_error("E23 movie endpoints or global normal-layer selection differ");
+    }
+
     /// Retain the missing high odd mode as an explicit continuum cutoff case.
     void checkMissingMode() {
         for (bool tm : {false, true}) {
@@ -252,6 +274,7 @@ int main(int argc, char** argv) {
     try {
         checkPairs();
         checkMissingMode();
+        checkMovieSelection();
         std::cout << "E23 continuum roots, interface fields, energies and device sampling passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

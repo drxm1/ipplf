@@ -14,6 +14,7 @@
 #include "experiments/E22_guided_modes_of_dielectric_slab/E22Mode.h"
 #include "experiments/E23_energy_exchange_between_dielectric_slabs/E23Measurements.h"
 #include "experiments/E23_energy_exchange_between_dielectric_slabs/E23Mode.h"
+#include "experiments/E23_energy_exchange_between_dielectric_slabs/E23MoviePlane.h"
 
 namespace chdr::experiments::e23 {
     using Simulation = e18e19::Simulation;
@@ -43,7 +44,7 @@ namespace chdr::experiments::e23 {
     /// Validate the prescribed mode pairs and three E22 resolutions before allocating fields.
     inline Configuration configuration(const input::ChdrYamlRunInput& request) {
         input::validateParameters(request, {"mode", "gap_twelfths", "cells_per_period"});
-        input::validateObservationNames(request, {});
+        input::validateObservationNames(request, {"movie_plane"});
         if (request.caseName_m != "E23" || request.units_m.system_m != "normalized"
             || request.outputDirectory_m.empty() || request.duration_m)
             throw std::invalid_argument("E23 requires its named case, normalized units and output");
@@ -113,10 +114,9 @@ namespace chdr::experiments::e23 {
 
     /// Close the observation table collectively before recording the run as complete.
     inline void propagate(Simulation& simulation, const input::ChdrYamlRunInput& request,
-                          const Pair& pair, int steps, int stride) {
+                          const Pair& pair, int steps, int stride, MoviePlane& movie) {
         auto& solver    = simulation.solver();
         const auto comm = solver.A_n.getLayout().comm;
-        output::prepareRunDirectory(request.outputDirectory_m, comm);
         Measurements measurements(solver, simulation.material(), pair);
         std::ofstream file;
         csv::onRoot(
@@ -125,17 +125,19 @@ namespace chdr::experiments::e23 {
                 openObservations(file, request.outputDirectory_m);
             },
             "E23");
-        simulation.advance(steps, [&](long long step, Solver&, const auto&) {
-            if (step % stride != 0)
-                return;
-            const auto sample = measurements.sample(step);
-            csv::onRoot(
-                comm,
-                [&] {
-                    writeObservation(file, sample);
-                },
-                "E23");
+        simulation.advance(steps, [&](long long step, Solver& state, const auto&) {
+            if (step % stride == 0) {
+                const auto sample = measurements.sample(step);
+                csv::onRoot(
+                    comm,
+                    [&] {
+                        writeObservation(file, sample);
+                    },
+                    "E23");
+            }
+            movie.observe(step, state);
         });
+        movie.finish();
         csv::onRoot(
             comm,
             [&] {
@@ -169,7 +171,8 @@ namespace chdr::experiments::e23 {
     /// Publish the E23 reference and cadence alongside the common build, layout and solver record.
     inline void recordRun(Simulation& simulation, const input::ChdrYamlRunInput& request,
                           const simulation::ChdrCartesianGridSettings& grid,
-                          const Configuration& config, const Pair& pair, double period, int steps) {
+                          const Configuration& config, const Pair& pair, double period, int steps,
+                          const MoviePlane& movie) {
         auto description = output::describeRun("chdr-experiment-e23", grid, simulation.solver(),
                                                steps, "E23 energy exchange between two slabs");
         auto& effective  = description.effective_m;
@@ -178,6 +181,7 @@ namespace chdr::experiments::e23 {
         effective["observations/last_step"]         = steps;
         effective["material/relative_permittivity"] = e22::Epsilon;
         effective["material/slab_cell_count"]       = simulation.material().statistics().marked_m;
+        movie.record(description);
         output::writeRunRecord(request.outputDirectory_m, request, description,
                                simulation.solver().A_n.getLayout().comm);
     }
@@ -195,8 +199,11 @@ namespace chdr::experiments::e23 {
         const int stride = config.cells_m / 8;
         const int steps  = finalStep(request, simulation.solver(), stride, period);
         simulation.load(pair);
-        propagate(simulation, request, pair, steps, stride);
-        recordRun(simulation, request, grid, config, pair, period, steps);
+        output::prepareRunDirectory(request.outputDirectory_m,
+                                    simulation.solver().A_n.getLayout().comm);
+        MoviePlane movie(request, simulation.solver(), pair, steps);
+        propagate(simulation, request, pair, steps, stride, movie);
+        recordRun(simulation, request, grid, config, pair, period, steps, movie);
     }
 }  // namespace chdr::experiments::e23
 

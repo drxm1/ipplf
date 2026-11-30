@@ -148,6 +148,34 @@ The two-cell gap and the near-cutoff pair stay in the comparison if either misse
 These results concern freely evolving coupled modes. A three-layer transmission coefficient for
 an incident wave or a decay length at the prescribed frequency of a moving charge needs a separate measurement.
 
+== Additional output for movies <E23-movie>
+
+*E23.movie01. Native field planes.* Supplementary runs on $N_x=96$ can enable
+`observations.movie_plane.enabled`.
+Save the instantaneous native scalar field $E_y$ for TE or $B_y$ for TM,
+at global storage index $j=0$, all $i=0,dots,95$ and every second normal layer
+$k=2r$, $r=0,dots,767$.
+The positions and times are those of the reconstructed field in E22.
+
+The exchange timeline has targets $m T/120$ for $m=0,dots,240$.
+The opening timeline has targets $m T_c/24$ for $m=0,dots,48$,
+with $T_c=2 pi/macron(omega)$ and $macron(omega)=(omega_"even"+omega_"odd")/2$.
+For each positive target select the completed step with the nearest R2 field time,
+choosing the later step in a tie.
+Both timelines start at step zero.
+The last exchange frame uses the prescribed final experiment step.
+Save overlapping steps once, retaining their indices in both timelines.
+
+`movie_plane.f32` stores the sampled scalar field as little-endian float32,
+with array order frame, normal layer, tangential cell.
+`movie_frames.csv` saves the frame index, completed step, field time and both timeline indices.
+It also saves the minimum, maximum and sum of squares of the selected
+double-precision samples before conversion.
+`run.json` records the array shape, native offsets, sample positions and spacing,
+rank intervals, and both periods under `effective.movie_plane`.
+The saved z coordinates are relative to the gap center.
+The standard E23 observations retain their prescribed schedule.
+
 *Analysis clarification, 30 November 2026, before the runs.*
 The maximum at matched times includes phase drift over both cycles.
 The two independent maxima measure the amount transferred even when the arrival is late.

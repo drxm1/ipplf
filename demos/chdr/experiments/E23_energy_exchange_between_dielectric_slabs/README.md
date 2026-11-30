@@ -24,3 +24,28 @@ The regional sums use each component's own staggered position.
 
 Compile the specification from the IPPL checkout with
 `typst compile --root demos/chdr --input standalone=true demos/chdr/experiments/E23_energy_exchange_between_dielectric_slabs/E23.typ`.
+
+## Optional spatial field output
+
+For a supplementary N96 run, add `observations.movie_plane.enabled: true`
+to a copy of a standard input and use a fresh output directory.
+The observer saves the instantaneous native `E_y` for TE or `B_y` for TM
+at global storage index `j=0`, with all x samples and every second z layer.
+
+`movie_plane.f32` contains little-endian float32 values in frame, z, x order.
+Each plane has 768 rows and 96 columns.
+`movie_frames.csv` identifies each frame by its completed step, native R2 time,
+exchange-timeline index and carrier-timeline index.
+An index of -1 means that the frame is absent from that timeline.
+The table also gives the minimum, maximum and sum of squares of the captured
+double-precision samples before their conversion to float32.
+
+The exchange timeline has 241 frames across two continuum exchange periods.
+The opening timeline has 49 frames across two periods of the mean carrier frequency.
+Targets use the nearest native field time, with the loaded state first
+and the prescribed final experiment step last in the exchange timeline.
+Overlapping steps produce one saved frame.
+The `effective.movie_plane` entry in `run.json` records the native component offsets,
+sample positions and spacing, timeline definitions and rank intervals.
+Its z coordinates are relative to the center of the gap.
+The standard diagnostic table is written on the original observation steps.
