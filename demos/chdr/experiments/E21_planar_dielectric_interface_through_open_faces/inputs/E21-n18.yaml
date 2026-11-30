@@ -1,0 +1,5 @@
+schema_version: 1
+case: E21
+units: {system: normalized}
+parameters: {cells_per_w: 18}
+output: {directory: E21-n18}

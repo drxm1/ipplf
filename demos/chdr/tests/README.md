@@ -69,6 +69,10 @@ The E20 reference check verifies the potential reflection and transmission coeff
 and the two continuity conditions at the dielectric interface.
 It uses the `record` label. [Continuum reference check](../experiments/E20_field_free_potential_pulse_on_planar_dielectric_interface/test_analytic_reference.cpp)
 
+`chdr.experiments.e21.comparison` checks that the two boxes use the same physical cells
+and that the difference energy is assigned to the correct side of the interface.
+[E21 comparison check](../experiments/E21_planar_dielectric_interface_through_open_faces/test_comparison.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |

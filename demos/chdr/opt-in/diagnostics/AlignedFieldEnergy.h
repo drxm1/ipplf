@@ -16,6 +16,16 @@ namespace chdr::diagnostics {
     using solver::ChdrSolver;
 
     namespace alignedEnergyDetail {
+        /** @brief Contribution of one component to twice the sampled energy density.
+         * @details The electric and magnetic terms follow
+         * [ellingson2020ElectromagneticsVol2, Eqs. (3.20), (3.22)], with unit permeability.
+         * The caller supplies the permittivity at the electric component position.
+         */
+        KOKKOS_INLINE_FUNCTION double componentSquares(double electric, double magnetic,
+                                                       double permittivity) {
+            return permittivity * electric * electric + magnetic * magnetic;
+        }
+
         /// Sum field squares at their staggered locations on the field execution space.
         struct Reduction {
             EMFieldsType::view_type::const_type electric_m, magnetic_m;
@@ -23,7 +33,7 @@ namespace chdr::diagnostics {
             KOKKOS_INLINE_FUNCTION void operator()(int i, int j, int k, double& sum) const {
                 const auto e = electric_m(i, j, k), b = magnetic_m(i, j, k);
                 for (unsigned d = 0; d < 3; ++d)
-                    sum += epsilon_m[d](i, j, k) * e[d] * e[d] + b[d] * b[d];
+                    sum += componentSquares(e[d], b[d], epsilon_m[d](i, j, k));
             }
         };
     }  // namespace alignedEnergyDetail

@@ -46,6 +46,8 @@
 
   #include "./E20_field_free_potential_pulse_on_planar_dielectric_interface/E20.typ"
 
+  #include "./E21_planar_dielectric_interface_through_open_faces/E21.typ"
+
   #e15s.section
 
   #include "./E16E17_normal_incidence_on_planar_dielectric_interface/E16S.typ"
