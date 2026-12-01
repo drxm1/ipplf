@@ -50,6 +50,8 @@
 
   #include "./E22_guided_modes_of_dielectric_slab/E22.typ"
 
+  #include "./E24_rigid_bunch_in_vacuum/E24.typ"
+
   #e15s.section
 
   #include "./E16E17_normal_incidence_on_planar_dielectric_interface/E16S.typ"
