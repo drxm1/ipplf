@@ -5,13 +5,16 @@
  */
 #include "Ippl.h"
 
+#include <array>
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Bunch.h"
+#include "experiments/E24_rigid_bunch_in_vacuum/E24Fourier.h"
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Setup.h"
 
 namespace {
@@ -85,6 +88,150 @@ namespace {
         for (int level : LEVELS)
             requireExactlyZeroCopies(0.99 / (level * std::sqrt(3.0)));
     }
+
+    using Complex = std::complex<double>;
+
+    /** @brief The complex amplitude of one quantity for one signed term, written out again.
+     * @details Continuum: E24.typ, Eqs. (E24-reference-potentials), (E24-reference-fields).
+     * Mesh (amounts): Eqs. (E24-mesh-state), (E24-source-coefficients) and the fields of
+     * Eq. (E24-field-formula) for one term. This is a second implementation of the formulas,
+     * independent of foldedCoefficient().
+     */
+    /// Symbols, potentials and \f$E_z\f$ factor of one signed term.
+    struct TermValues {
+        std::array<double, 3> K;
+        double c, phi, az, ez;
+    };
+
+    /// Continuum values, or the steady state of the mesh for the amounts.
+    TermValues termValues(const std::array<double, 3>& k, double rho, bool mesh, double h,
+                          double ht) {
+        const double b = beta(), g2 = GAMMA * GAMMA;
+        if (!mesh) {
+            const double phi = rho / (k[0] * k[0] + k[1] * k[1] + k[2] * k[2] / g2);
+            return {k, 1.0, phi, b * phi, k[2] * phi / g2};
+        }
+        auto symbol = [](double kd, double width) {
+            return 2.0 / width * std::sin(kd * width / 2);
+        };
+        const std::array<double, 3> K{symbol(k[0], h), symbol(k[1], h), symbol(k[2], h)};
+        const double omega  = symbol(b * k[2], ht);
+        const double D      = K[0] * K[0] + K[1] * K[1] + K[2] * K[2] - omega * omega;
+        const double across = sinc(k[0] * h / 2) * sinc(k[1] * h / 2);
+        const double phi    = rho * across * sinc(k[2] * h / 2) / D;
+        const double az     = b * rho * across * sinc(b * k[2] * ht / 2) / D;
+        return {K, std::cos(b * k[2] * ht / 2), phi, az, K[2] * phi - omega * az};
+    }
+
+    Complex amplitude(SeriesQuantity quantity, const std::array<double, 3>& k, double rho,
+                      bool mesh, double h, double ht) {
+        const auto v = termValues(k, rho, mesh, h, ht);
+        const Complex i(0.0, 1.0);
+        switch (quantity) {
+            case SeriesQuantity::ScalarPotential:
+                return v.phi;
+            case SeriesQuantity::VectorPotentialZ:
+                return v.az;
+            case SeriesQuantity::ElectricX:
+                return -i * v.K[0] * v.phi;
+            case SeriesQuantity::ElectricY:
+                return -i * v.K[1] * v.phi;
+            case SeriesQuantity::ElectricZ:
+                return -i * v.ez;
+            case SeriesQuantity::MagneticX:
+                return i * v.K[1] * v.c * v.az;
+            case SeriesQuantity::MagneticY:
+                return -i * v.K[0] * v.c * v.az;
+        }
+        return 0.0;
+    }
+
+    /// Direct sum over every signed term at one place; also returns the sum of magnitudes.
+    std::array<double, 2> directSum(SeriesQuantity quantity, const std::array<double, 3>& place,
+                                    bool mesh, double h, double ht) {
+        const LatticeSpectrum spectrum;
+        const auto& M = spectrum.largest();
+        Complex sum   = 0.0;
+        double scale  = 0.0;
+        for (int mx = -M[0]; mx <= M[0]; ++mx)
+            for (int my = -M[1]; my <= M[1]; ++my)
+                for (int mz = -M[2]; mz <= M[2]; ++mz) {
+                    if (!spectrum.included({std::abs(mx), std::abs(my), std::abs(mz)}))
+                        continue;
+                    const auto k = spectrum.waveVector({mx, my, mz});
+                    const Complex term =
+                        amplitude(quantity, k, spectrum.density({mx, my, mz}), mesh, h, ht)
+                        * std::exp(
+                            Complex(0.0, k[0] * place[0] + k[1] * place[1] + k[2] * place[2]));
+                    sum += term;
+                    scale += std::abs(term);
+                }
+        return {sum.real(), scale};
+    }
+
+    /** @brief The folded sums equal the direct sums over all signed terms.
+     * @details Two boxes of 2 by 2 by 2 cells on the level p = 2, one at the bunch and one far
+     * from it, at a time of about 15 passes. The place of a sample is computed here from the
+     * cell index and the offset of the LevelContract. The bound is \f$10^{-13}\f$ of the sum of
+     * the magnitudes of the terms.
+     */
+    /// The level p = 2 of the folded-sum check, at a time of about 15 passes.
+    struct SumCase {
+        double h = 0.5, ht = 0.99 * 0.5 / std::sqrt(3.0), time = 1101.5 * ht;
+        LevelContract contract{EBReconstructionConvention::R2, SpatialDiscretization::Staggered};
+    };
+
+    /// \f$(x-a, y, z-\beta t)\f$ of the sample of a cell, computed here without reduction.
+    std::array<double, 3> placeOf(const SumCase& c, SeriesQuantity quantity,
+                                  const std::array<int, 3>& cell) {
+        const auto [place, component] = samplePlace(quantity);
+        const auto offset             = c.contract.positionOffset(place, component);
+        return {-24.0 + (cell[0] + 0.5 + offset[0]) * c.h - AXIS_X,
+                -12.0 + (cell[1] + 0.5 + offset[1]) * c.h,
+                -18.75 + (cell[2] + 0.5 + offset[2]) * c.h - beta() * c.time};
+    }
+
+    /// Compare every sample of a box of 2 by 2 by 2 cells for one quantity and one solution.
+    void compareBox(const SumCase& c, const IndexBox& box, SeriesQuantity quantity, bool mesh) {
+        const MeshSymbols symbols{{c.h, c.h, c.h}, c.ht, beta()};
+        const auto solution = mesh ? PlaneWaveSolution::meshState(symbols, SourceKind::Amounts)
+                                   : PlaneWaveSolution::continuum();
+        const auto sampled =
+            sampleSeries(foldSeries(LatticeSpectrum{}, solution, quantity),
+                         sampleCoordinates(c.contract, quantity, c.time, box, {c.h, c.h, c.h}));
+        const auto host =
+            Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sampled.partial_m);
+        const auto z = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sampled.zBasis_m);
+        for (int n = 0; n < 8; ++n) {
+            const int i = n / 4, j = (n / 2) % 2, k = n % 2;
+            double folded = 0.0;
+            for (int m = 0; m < static_cast<int>(host.extent(0)); ++m)
+                folded += host(m, j, i) * z(m, k);
+            const std::array<int, 3> cell{box.first_m[0] + i, box.first_m[1] + j,
+                                          box.first_m[2] + k};
+            const auto [direct, scale] =
+                directSum(quantity, placeOf(c, quantity, cell), mesh, c.h, c.ht);
+            expectBelow((folded - direct) / scale, 1e-12,
+                        "folded sum of the quantity " + std::to_string(static_cast<int>(quantity))
+                            + (mesh ? " on the mesh" : " in the continuum"));
+        }
+    }
+
+    /** @brief The folded sums equal the direct sums over all signed terms.
+     * @details Two boxes of 2 by 2 by 2 cells on the level p = 2, one at the bunch and one far
+     * from it, at a time of about 15 passes. The place of a sample is computed here from the
+     * cell index and the offset of the LevelContract, and \f$\beta t\f$ is not reduced. The
+     * bound is \f$10^{-12}\f$ of the sum of the magnitudes of the terms. It allows for the
+     * rounding of phases of up to 1000 in the direct sum.
+     */
+    void checkFoldedSums() {
+        const SumCase c;
+        for (const IndexBox& box :
+             {IndexBox{{57, 23, 30}, {2, 2, 2}}, IndexBox{{3, 40, 70}, {2, 2, 2}}})
+            for (bool mesh : {false, true})
+                for (int q = 0; q <= static_cast<int>(SeriesQuantity::MagneticY); ++q)
+                    compareBox(c, box, static_cast<SeriesQuantity>(q), mesh);
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -92,7 +239,8 @@ int main(int argc, char** argv) {
     int status = 0;
     try {
         checkSources();
-        std::cout << "E24 source checks passed\n";
+        checkFoldedSums();
+        std::cout << "E24 source and Fourier checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         status = 1;
