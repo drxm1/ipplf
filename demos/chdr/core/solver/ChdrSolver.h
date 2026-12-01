@@ -370,6 +370,7 @@ namespace chdr::solver {
             else
                 reconstructMagnetic(this->A_n, this->A_nm1, output, false);
         }
+
         /// @brief Reconstruct the loaded histories without advancing the solve count.
         void evaluateInitialFields() { reconstructEB(); }
         /// Preserve the reconstruction selected in this ChdrSolver when using the base entry point.
@@ -378,6 +379,12 @@ namespace chdr::solver {
         long long completedSolves() const { return completed_m; }
         /// @return History generation, independent of the resettable completed-solve count.
         unsigned long long historyRevision() const { return historyRevision_m; }
+        /** @return True once loaded histories or reconstructed fields have fixed the time step.
+         * @details From then on getDt() does not change until initialize(). A source that
+         * copies the time step, such as source::RigidChargeAlongZ, requires this state.
+         */
+        bool timeStepLocked() const { return timeStepLocked_m; }
+
         /** @brief Declare a custom or analytic history load and freeze its time spacing.
          * @pre Call before writing both slots, after selecting the time step.
          * @details Reloading at count zero invalidates monitor/probe histories through

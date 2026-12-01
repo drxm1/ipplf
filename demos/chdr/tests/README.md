@@ -112,6 +112,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `src/MaxwellSolvers` | 12 | 14, 1934 | 33 / 33 |
 | `core/material` | 6 | 5, 472 | 10 / 10 |
 | `core/simulation` | 2 | 1, 218 | 3 / 3 |
+| `core/source` | 2 | 1, 150 | 3 / 3 |
 | `core/input` | 2 | 2, 381 | 14 / 14 |
 | `core/solver/support` | 10 | 14, 1489 | 23 / 23 |
 | `core/solver/operators` | 23 | 7, 1410 | 104 / 27 |
@@ -196,6 +197,16 @@ advances every ChDR run. The expected call lists follow from the contract of
 |---|---|---|---|---|---|
 | `chdr.simulation.unit.{serial,mpi2}` | `test_simulation.cpp` (218) · `Simulation` (6 tests) | The manager records the expected observer states and solve counts for `advance` and `run`, keeps the open-periodic-open layout and the safety factor, selects the vacuum update without material, uses an explicit step, keeps independent observation schedules, and refuses invalid steps and (two ranks only) a rank with one cell. Three solves with a source from `setSourceSampler` give the same bits in both potential slots as three solves with `writeSource` called by hand before each solve. | self-consistency (call contract, refusal, bitwise equality) | `unit`, `mpi` | 1.6 / 1.6 |
 |                                      |                                                      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |                                                             |               |           |
+
+## `core/source`: source of a rigid moving charge
+
+`test-chdr-source` tests `source::RigidChargeAlongZ` on 4 by 4 by 16 periodic cells of the
+width 0.5 with the vacuum solver in the staggered placement. Run the tests with
+`ctest --test-dir build -R '^chdr\.source\.' --output-on-failure`.
+
+| Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
+|---|---|---|---|---|---|
+| `chdr.source.unit.{serial,mpi2}` | `test_rigid_charge.cpp` (150) · `RigidChargeAlongZ` (3 tests) | For a charge that is neither Gaussian nor separable along z, moving with \f$\beta = 0.6\f$, the continuity ratio of `Monitors::continuity` stays below \f$10^{-14}\f$ at the source indices 1, 26, 27 (the reduction of \f$\beta t\f$ by whole periods changes there), 2000 and \f$10^6\f$. A uniform density 1.5 moving with \f$\beta = -0.4\f$ gives \f$\rho = 1.5\f$, \f$J_z = -0.6\f$ and \f$J_x = J_y = 0\f$ to \f$10^{-12}\f$. The collocated placement, a solver without loaded histories and \f$\beta = 1\f$ are refused. | integral form of the continuity equation; exact values; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 
 ## `core/input`: common input and SI units
 
