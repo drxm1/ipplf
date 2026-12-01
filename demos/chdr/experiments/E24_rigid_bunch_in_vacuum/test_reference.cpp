@@ -15,6 +15,8 @@
 
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Bunch.h"
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Fourier.h"
+#include "experiments/E24_rigid_bunch_in_vacuum/E24Measurements.h"
+#include "experiments/E24_rigid_bunch_in_vacuum/E24PlaneModes.h"
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Setup.h"
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Start.h"
 
@@ -273,8 +275,8 @@ namespace {
         loadStart(run, solution);
         for (auto quantity : FIELD_QUANTITIES) {
             const auto [place, component] = samplePlace(quantity);
-            auto& field =
-                place == Quantity::Electric ? solver.electricField() : solver.magneticField();
+            auto& field                   = fieldOf(solver, place);
+
             const auto series       = sampleBox(field, ownedBox(field), solution, quantity,
                                                 solver.levelContract(), solver.labelTime(place, 0));
             const double difference = relativeDifference(field, component, series);
@@ -310,6 +312,56 @@ namespace {
                         "steady step of the potential component " + std::to_string(component));
         }
     }
+
+    /// Overwrite E and B with the continuum fields at their places and the time of step 0.
+    void writeContinuumFields(Solver& solver) {
+        const auto continuum   = PlaneWaveSolution::continuum();
+        solver.magneticField() = 0.0;
+        for (auto quantity : FIELD_QUANTITIES) {
+            const auto [place, component] = samplePlace(quantity);
+            auto& field                   = fieldOf(solver, place);
+
+            const auto series = sampleBox(field, ownedBox(field), continuum, quantity,
+                                          solver.levelContract(), solver.labelTime(place, 0));
+            const auto view   = field.getView();
+            const int g       = field.getNghost();
+            Kokkos::parallel_for(
+                "E24 test continuum field", field.getFieldRangePolicy(),
+                KOKKOS_LAMBDA(int i, int j, int k) {
+                    view(i, j, k)[component] = series(i - g, j - g, k - g);
+                });
+        }
+        Kokkos::fence();
+    }
+
+    /** @brief The measurements of the continuum field: \f$c_F = 1\f$ and \f$r_C = 0\f$.
+     * @details The plane coefficients read the field of the solver on its layer, while the
+     * reference coefficients come from the sums. A wrong layer, a shift of the indices or a
+     * wrong phase gives \f$c_F \ne 1\f$ for \f$n_y > 0\f$. The lines whose reference is below
+     * \f$10^{-8}\f$ of the largest reference of their component are rounding noise and are
+     * not checked. E24.meas03 must give \f$r_C\f$ at the rounding level.
+     */
+    void checkMeasurements() {
+        Simulation run(makeGrid(2), Vacuum{}, solverSettings());
+        auto& solver = run.solver();
+        loadStart(run, PlaneWaveSolution::continuum());
+        writeContinuumFields(solver);
+        PlaneModes modes(solver, PlaneWaveSolution::continuum());
+        const auto coefficients = modes.sample(solver);
+        const auto lines        = planeLines();
+        double largest          = 0.0;
+        for (std::size_t n = 0; n < lines.size(); ++n)
+            largest = std::max(largest, modes.referenceAbs(n));
+        for (std::size_t n = 0; n < lines.size(); ++n)
+            if (modes.referenceAbs(n) > 1e-8 * largest)
+                expectBelow(std::abs(coefficients[n] - 1.0), 1e-10,
+                            "plane coefficient " + lines[n].component_m + " n_y "
+                                + std::to_string(lines[n].ny_m) + " m "
+                                + std::to_string(lines[n].m_m));
+        const auto mesh = PlaneWaveSolution::meshState(meshSymbols(solver), SourceKind::Amounts);
+        expectBelow(fieldErrors(solver, mesh, PlaneWaveSolution::continuum()).continuum_m, 1e-14,
+                    "r_C of the continuum field");
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -322,7 +374,8 @@ int main(int argc, char** argv) {
             checkStartFields(kind);
             checkSteadyStep(kind);
         }
-        std::cout << "E24 source, Fourier and start checks passed\n";
+        checkMeasurements();
+        std::cout << "E24 source, Fourier, start and measurement checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         status = 1;

@@ -1,3 +1,6 @@
+add_executable(chdr-experiment-e24 run_experiment.cpp)
+target_link_libraries(chdr-experiment-e24 PRIVATE chdr-application chdr-diagnostics)
+
 if(BUILD_TESTING)
   add_executable(test-e24-reference test_reference.cpp)
   target_link_libraries(test-e24-reference PRIVATE chdr-application chdr-diagnostics)

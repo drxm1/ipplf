@@ -41,6 +41,11 @@ namespace chdr::experiments::e24 {
         return {spacingOf(solver.A_n), solver.getDt(), beta()};
     }
 
+    /// The electric field for Quantity::Electric, the magnetic field otherwise.
+    inline EMFieldsType& fieldOf(Solver& solver, Quantity place) {
+        return place == Quantity::Electric ? solver.electricField() : solver.magneticField();
+    }
+
     /// One quantity of a solution at the samples of a box of a field, at the given time.
     template <class Field>
     SampledSeries sampleBox(const Field& field, const IndexBox& box,

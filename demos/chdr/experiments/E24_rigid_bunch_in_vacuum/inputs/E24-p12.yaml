@@ -1,0 +1,6 @@
+schema_version: 1
+case: E24
+units: {system: normalized}
+parameters: {cells_per_mm: 12, ranks: 1}
+observations: {slice: {enabled: true}}
+output: {directory: E24-p12}
