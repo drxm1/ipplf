@@ -111,7 +111,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `src/FieldLayout` | 2 | 1, 215 | 3 / 3 |
 | `src/MaxwellSolvers` | 12 | 14, 1934 | 33 / 33 |
 | `core/material` | 6 | 5, 472 | 10 / 10 |
-| `core/simulation` | 2 | 1, 146 | 3 / 3 |
+| `core/simulation` | 2 | 1, 218 | 3 / 3 |
 | `core/input` | 2 | 2, 381 | 14 / 14 |
 | `core/solver/support` | 10 | 14, 1489 | 23 / 23 |
 | `core/solver/operators` | 23 | 7, 1410 | 104 / 27 |
@@ -189,12 +189,13 @@ use the split along x only. Run the tests with
 
 `test-chdr-simulation` tests `ChDRSimulationManager`, the class that builds and
 advances every ChDR run. The expected call lists follow from the contract of
-`ippl::BaseManager::run`; no field value is compared. Run the tests with
+`ippl::BaseManager::run`. Only the source test compares field values. Run the tests with
 `ctest --test-dir build -R '^chdr\.simulation\.' --output-on-failure`.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.simulation.unit.{serial,mpi2}` | `test_simulation.cpp` (146) · `Simulation` (5 tests) | The manager records the expected observer states and solve counts for `advance` and `run`, keeps the open-periodic-open layout and the safety factor, selects the vacuum update without material, uses an explicit step, keeps independent observation schedules, and refuses invalid steps and (two ranks only) a rank with one cell. | self-consistency (call contract, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.simulation.unit.{serial,mpi2}` | `test_simulation.cpp` (218) · `Simulation` (6 tests) | The manager records the expected observer states and solve counts for `advance` and `run`, keeps the open-periodic-open layout and the safety factor, selects the vacuum update without material, uses an explicit step, keeps independent observation schedules, and refuses invalid steps and (two ranks only) a rank with one cell. Three solves with a source from `setSourceSampler` give the same bits in both potential slots as three solves with `writeSource` called by hand before each solve. | self-consistency (call contract, refusal, bitwise equality) | `unit`, `mpi` | 1.6 / 1.6 |
+|                                      |                                                      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |                                                             |               |           |
 
 ## `core/input`: common input and SI units
 
