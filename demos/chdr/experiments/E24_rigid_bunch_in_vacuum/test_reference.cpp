@@ -16,6 +16,7 @@
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Bunch.h"
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Fourier.h"
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Setup.h"
+#include "experiments/E24_rigid_bunch_in_vacuum/E24Start.h"
 
 namespace {
     using namespace chdr;
@@ -232,6 +233,83 @@ namespace {
                 for (int q = 0; q <= static_cast<int>(SeriesQuantity::MagneticY); ++q)
                     compareBox(c, box, static_cast<SeriesQuantity>(q), mesh);
     }
+
+    /// Largest difference of one component from a series over the owned cells, divided by the
+    /// largest magnitude of the series, reduced over the ranks.
+    template <class Field>
+    double relativeDifference(Field& field, unsigned component, const SampledSeries& series) {
+        const auto view = field.getView();
+        const int g     = field.getNghost();
+        double result[2]{0.0, 0.0};
+        Kokkos::parallel_reduce(
+            "E24 test difference", field.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k, double& difference, double& size) {
+                const double expected = series(i - g, j - g, k - g);
+                difference =
+                    Kokkos::max(difference, Kokkos::abs(view(i, j, k)[component] - expected));
+                size = Kokkos::max(size, Kokkos::abs(expected));
+            },
+            Kokkos::Max<double>(result[0]), Kokkos::Max<double>(result[1]));
+        MPI_Allreduce(MPI_IN_PLACE, result, 2, MPI_DOUBLE, MPI_MAX, field.getLayout().comm);
+        return result[0] / result[1];
+    }
+
+    /** @brief The solver's initial fields equal the field sums of the steady state of the mesh.
+     * @details loadStart() writes the potentials, and the solver reconstructs E and B with
+     * Eq. (E24-field-formula). The sums of E24Fourier.h give the same fields term by term.
+     * This checks the symbols \f$K_d\f$, \f$\Omega\f$ and \f$\cos(\beta k_zh_t/2)\f$ against the
+     * reconstruction of the solver. The bound is \f$10^{-11}\f$, and \f$10^{-9}\f$ for
+     * \f$E_z\f$: the potentials of the terms with \f$k_x = k_y = 0\f$ are about
+     * \f$\gamma^2/k_z \approx 8\cdot10^4\f$ times larger than \f$E_z\f$, and the reconstruction
+     * divides their rounding error by \f$h_t\f$ or h. That gives about \f$5\cdot10^{-11}\f$
+     * (deduction). Measured on 2026-12-01: \f$9.0\cdot10^{-11}\f$ (amounts) and
+     * \f$2.0\cdot10^{-10}\f$ (point values) for \f$E_z\f$, at most \f$3.1\cdot10^{-12}\f$ for
+     * the other components.
+     */
+    void checkStartFields(SourceKind kind) {
+        Simulation run(makeGrid(2), Vacuum{}, solverSettings());
+        auto& solver        = run.solver();
+        const auto solution = PlaneWaveSolution::meshState(meshSymbols(solver), kind);
+        loadStart(run, solution);
+        for (auto quantity : FIELD_QUANTITIES) {
+            const auto [place, component] = samplePlace(quantity);
+            auto& field =
+                place == Quantity::Electric ? solver.electricField() : solver.magneticField();
+            const auto series       = sampleBox(field, ownedBox(field), solution, quantity,
+                                                solver.levelContract(), solver.labelTime(place, 0));
+            const double difference = relativeDifference(field, component, series);
+            expectBelow(difference, quantity == SeriesQuantity::ElectricZ ? 1e-9 : 1e-11,
+                        "start field " + std::to_string(static_cast<int>(quantity)));
+        }
+    }
+
+    /** @brief One solve with the source keeps the steady state of the mesh.
+     * @details The update maps the state of Eq. (E24-mesh-state) at the steps -1 and 0 to the
+     * state at the step 1 (deduction in E24.typ). After one solve, the current slot must hold
+     * the sums at the times of the completed-solve count 1. This checks \f$D_{\mathbf k}\f$
+     * and the coefficients of both sources against the update and the source of the program.
+     * Measured on 2026-12-01: at most \f$2.9\cdot10^{-15}\f$ for both sources.
+     */
+    void checkSteadyStep(SourceKind kind) {
+        Simulation run(makeGrid(2), Vacuum{}, solverSettings());
+        auto& solver        = run.solver();
+        const auto solution = PlaneWaveSolution::meshState(meshSymbols(solver), kind);
+        loadStart(run, solution);
+        if (kind == SourceKind::Amounts)
+            run.setSourceSampler(makeAmounts(solver));
+        else
+            run.setSourceSampler(makePointValues(solver));
+        run.advance(1, {});
+        for (auto [quantity, component] : {std::pair{SeriesQuantity::ScalarPotential, 0u},
+                                           std::pair{SeriesQuantity::VectorPotentialZ, 3u}}) {
+            const double time = solver.labelTime(samplePlace(quantity).first, 1);
+            const auto series = sampleBox(solver.A_n, ownedBox(solver.A_n), solution, quantity,
+                                          solver.levelContract(), time);
+            const double difference = relativeDifference(solver.A_n, component, series);
+            expectBelow(difference, 1e-12,
+                        "steady step of the potential component " + std::to_string(component));
+        }
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -240,7 +318,11 @@ int main(int argc, char** argv) {
     try {
         checkSources();
         checkFoldedSums();
-        std::cout << "E24 source and Fourier checks passed\n";
+        for (auto kind : {SourceKind::Amounts, SourceKind::PointValues}) {
+            checkStartFields(kind);
+            checkSteadyStep(kind);
+        }
+        std::cout << "E24 source, Fourier and start checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         status = 1;
