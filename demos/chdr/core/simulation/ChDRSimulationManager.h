@@ -118,11 +118,10 @@ namespace chdr::simulation {
          * need only remain alive during this synchronous call. Restoration affects the callback,
          * not numerical state. Step labels continue across consecutive calls.
          */
-        template <class Callback>
-        void advance(int steps, Callback sample) {
+        void advance(int steps, Observer sample) {
             if (steps < 0)
                 throw std::invalid_argument("The number of simulation steps must be nonnegative");
-            auto previous = std::exchange(observer_m, Observer(std::move(sample)));
+            auto previous = std::exchange(observer_m, std::move(sample));
             try {
                 observeCurrentState();
                 ippl::BaseManager::run(steps);
@@ -182,8 +181,9 @@ namespace chdr::simulation {
             fields_m.getFL().updateLayout({left, right});
         }
 
-        /// Construct the selected material update or the explicitly requested unit-permittivity
-        /// path.
+        /// Construct the solver with the selected material formulation.
+        /// If formulation_m is empty, use the vacuum update,
+        /// requiring uniform unit permittivity.
         std::unique_ptr<Solver> makeSolver(const ChdrSolverSettings& settings) {
             if (settings.formulation_m)
                 return std::make_unique<Solver>(
