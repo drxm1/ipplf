@@ -77,6 +77,14 @@ The E22 reference check covers all six guided-mode frequencies,
 the matching conditions at both dielectric interfaces and the periodic seam.
 It uses the `record` label. [Guided-mode reference check](../experiments/E22_guided_modes_of_dielectric_slab/test_analytic_reference.cpp)
 
+`chdr.experiments.e24.reference` and its `mpi2` variant check, on 2 cells per millimeter,
+that the box holds no net charge and no net current for both sources,
+that the folded sums of plane waves equal a direct sum over all signed terms,
+that the solver reconstructs the field sums of the steady state of the mesh from its potentials,
+that one solve with either source keeps that state to \f$3\cdot10^{-15}\f$,
+and that the plane coefficients and \f$r_C\f$ of the continuum field are one and zero.
+It uses the `unit` label. [E24 reference check](../experiments/E24_rigid_bunch_in_vacuum/test_reference.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |
