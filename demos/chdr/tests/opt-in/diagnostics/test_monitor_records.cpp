@@ -109,4 +109,30 @@ namespace {
         checkGauss<NonStandardSolverPeriodic>({8, 8, 12});
     }
 
+    /// gaussDefect() with the retained source gives the defect of the report, bit for bit.
+    void checkDefectFunction(SpatialDiscretization spatial) {
+        auto fields = makeBoxFieldContainer({12, 10, 8}, {1.0, 1.0, 1.0}, 0);
+        initializeFieldStorage(fields);
+        ChdrSolver<StandardSolverPeriodic> solver(fields.getJ(), fields.getE(), fields.getB(),
+                                                  EBReconstructionConvention::R2, spatial);
+        fillRecordData(solver.A_n, 0.13);
+        fillRecordData(solver.A_nm1, 0.31);
+        fillRecordData(fields.getJ(), 0.17);
+        Monitors monitors(fields.getJ());
+        const auto report = monitors.advance(solver);
+        const auto defect = gaussDefect(solver.electricField(), monitors.consumedSource(), spatial);
+        EXPECT_EQ(report.gaussDefect_m.global_m, defect.global_m);
+        EXPECT_EQ(report.gaussDefect_m.l2_m, defect.l2_m);
+        EXPECT_EQ(report.gaussDefect_m.scaleL2_m, defect.scaleL2_m);
+        EXPECT_GT(defect.l2_m, 0.0);
+    }
+
+    /** Standard stencil, R2, 12 by 10 by 8 cells, both spatial readings: the function
+     * gaussDefect() and the Gauss defect of the Monitors report are equal (EXPECT_EQ).
+     */
+    TEST(ChdrMonitorRecords, GaussDefectFunction) {
+        checkDefectFunction(SpatialDiscretization::Collocated);
+        checkDefectFunction(SpatialDiscretization::Staggered);
+    }
+
 }  // namespace
