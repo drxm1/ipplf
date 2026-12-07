@@ -31,9 +31,11 @@
 - Name exactly what is meant: the executable, the file, the class, the quantity. Avoid general words such as "the driver", "demo" or "the shell" for a named thing.
 - Internal identifiers that you are using belong to the project records, not to code, comments, CMake files, READMEs or anywhere else in ippl's source control.
 - Prefer functions of 20 lines or fewer; extract coherent helpers from longer routines. Do not sacrifice good code-comments or physical correctness to achieve under 20 LOC functions. Functions that call kokkos loops/reductions should be under 20 LOC if the kokkos reduction call's lambda function's lines are not counted, and any other function must be 20 LOC or less in almost any case.
-- Write READMEs and comments in precise scientific language and keep sentences well readable (in the spirit of ASD-STE100).
+- Write READMEs and comments in precise scientific language and keep sentences well readable (in the spirit of ASD-STE100 for example).
 - The pre-commit hook runs clang-format and cmake-format; keep every file clean under both.
 - Always respect the solver's LevelContract. Never create hardcoded redundant spatial or time offset implementations that assume a certain contract. Use the information of the constructed levelContract.
+- If a struct or class is used somewhere as passed to a template argument that expects a certain concept, static_assert(Concept<MyStruct>) after the struct or class definition.
+  If such a concept only implicitly exists but the code does not enforce it, think about whether it might be worthwhile naming / defining that explicitly.
 
 ## Typst manual authorship
 

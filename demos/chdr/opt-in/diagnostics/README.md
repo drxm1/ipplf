@@ -18,13 +18,15 @@ path from `demos/chdr`, for example `#include "opt-in/diagnostics/Monitors.h"`. 
 follow `core/solver/README.md`, section "Units and labels": \f$c=\epsilon_0=\mu_0=1\f$, and after
 \f$k\f$ completed solves `A_n` holds potential slot \f$k\f$ and `A_nm1` slot \f$k-1\f$. The monitors
 and the probe take their time pairing, sample times and component positions from the solver's
-`LevelContract` (`core/base/LevelContract.h`). `FourierProbe` and the static functions
-`Monitors::gauge` and `Monitors::continuity` also accept fields without a solver. Every call that
+`LevelContract` (`core/base/LevelContract.h`). `FourierProbe`, the static functions
+`Monitors::gauge` and `Monitors::continuity`, and `gaussDefect` of `MonitorRecords.h` also accept
+fields without a solver. Every call that
 reduces data is collective: all ranks of the field layout make it in the same order. Kernels run
 on the field execution space; only field halos, reduction scalars and the gathered probe output
 cross MPI. Outside the tests, `apps/planar-interface/PlanePulse.h` uses the probe and
-`potentialEnergy`, and `opt-in/output/FieldRunOutput.h` uses both energies. Only tests use
-`Monitors`.
+`potentialEnergy`, `opt-in/output/FieldRunOutput.h` uses both energies, and the E24 program
+(`experiments/E24_rigid_bunch_in_vacuum`) uses `Monitors::gauge`, `Monitors::continuity` and
+`gaussDefect`. Only tests use the `Monitors` object.
 
 ## Residual monitors (`Monitors.h`, `MonitorExpressions.h`)
 
@@ -162,7 +164,9 @@ file.
 
 `evaluateGauss(solver, oldestA, consumedSource, previousElectric, workspace)` returns a
 `GaussReport`. `Monitors::afterSolve` stores its `defect_m` as `gaussDefect_m` and its
-`identity_m` as `gauss_m`.
+`identity_m` as `gauss_m`. `gaussDefect(electric, source, spatialDiscretization)` evaluates the
+defect alone for a given electric field and charge density, without a work array or a potential
+history; the caller chooses the charge density that belongs to the time of the field.
 
 - `defect_m` is the physical defect \f$D_h\cdot\mathbf E-\rho\f$, with \f$\rho\f$ from the retained
   source of the completed solve. R2 and R1 use the new output E. R2Prime uses the E from before

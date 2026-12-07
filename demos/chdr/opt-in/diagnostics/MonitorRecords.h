@@ -230,4 +230,27 @@ namespace chdr::diagnostics {
         return {reduceResidual(solver.A_n, defect), reduceResidual(solver.A_n, identity)};
     }
 
+    /** @brief Evaluate the Gauss-law defect \f$D_h\cdot\mathbf E-\rho\f$ of a given electric
+     * field and charge density, without a Monitors object.
+     * @param electric Electric field with Cartesian components 0 through SpatialDim-1. Its
+     * halo is refreshed here.
+     * @param source Field whose component zero holds the charge density at the time of the
+     * electric field, on the same mesh and layout.
+     * @param spatialDiscretization Selects the centered or the backward staggered divergence
+     * [ryu2016potentialfdtd, Appendix A, Eq. (23)], as Monitors::gauge does.
+     * @return The metrics of monitorDetail::GaussDefect, the expression that evaluateGauss()
+     * reports as GaussReport::defect_m. The caller chooses which charge density belongs to the
+     * time of the field; for R2 after solve k it is the charge of the source of that solve.
+     * @details This is the defect alone. It allocates no work array and needs no potential
+     * history, so a program can evaluate it at any observation. All layout ranks participate.
+     */
+    inline ResidualMetrics gaussDefect(EMFieldsType& electric, const AJFourFieldsType& source,
+                                       SpatialDiscretization spatialDiscretization) {
+        electric.fillHalo();
+        const int backward = spatialDiscretization == SpatialDiscretization::Staggered ? -1 : 0;
+        const monitorDetail::GaussDefect defect{electric.getView(), source.getView(),
+                                                source.get_mesh().getMeshSpacing(), backward};
+        return reduceResidual(source, defect);
+    }
+
 }  // namespace chdr::diagnostics

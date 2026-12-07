@@ -77,6 +77,14 @@ The E22 reference check covers all six guided-mode frequencies,
 the matching conditions at both dielectric interfaces and the periodic seam.
 It uses the `record` label. [Guided-mode reference check](../experiments/E22_guided_modes_of_dielectric_slab/test_analytic_reference.cpp)
 
+`chdr.experiments.e24.reference` and its `mpi2` variant check, on 2 cells per millimeter,
+that the box holds no net charge and no net current for both sources,
+that the folded sums of plane waves equal a direct sum over all signed terms,
+that the solver reconstructs the field sums of the steady state of the mesh from its potentials,
+that one solve with either source keeps that state to \f$3\cdot10^{-15}\f$,
+and that the plane coefficients and \f$r_C\f$ of the continuum field are one and zero.
+It uses the `unit` label. [E24 reference check](../experiments/E24_rigid_bunch_in_vacuum/test_reference.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |
@@ -111,14 +119,15 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `src/FieldLayout` | 2 | 1, 215 | 3 / 3 |
 | `src/MaxwellSolvers` | 12 | 14, 1934 | 33 / 33 |
 | `core/material` | 6 | 5, 472 | 10 / 10 |
-| `core/simulation` | 2 | 1, 146 | 3 / 3 |
+| `core/simulation` | 2 | 1, 218 | 3 / 3 |
+| `core/source` | 2 | 1, 150 | 3 / 3 |
 | `core/input` | 2 | 2, 381 | 14 / 14 |
 | `core/solver/support` | 10 | 14, 1489 | 23 / 23 |
 | `core/solver/operators` | 23 | 7, 1410 | 104 / 27 |
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
 | `core/solver/formulation` | 2 | 1, 204 | 4 / 4 |
-| `opt-in/diagnostics` | 11 | 7, 1512 | 22 / 22 |
+| `opt-in/diagnostics` | 11 | 7, 1538 | 22 / 22 |
 | `apps/vacuum-wave` | 13 | 13, 2096 | 71 / 71 |
 | `apps/planar-interface` | 5 | 2, 406 | 705 / 8 |
 | `apps/interface-movies` | 3 | 1, 140 | 17 / 17 |
@@ -189,12 +198,23 @@ use the split along x only. Run the tests with
 
 `test-chdr-simulation` tests `ChDRSimulationManager`, the class that builds and
 advances every ChDR run. The expected call lists follow from the contract of
-`ippl::BaseManager::run`; no field value is compared. Run the tests with
+`ippl::BaseManager::run`. Only the source test compares field values. Run the tests with
 `ctest --test-dir build -R '^chdr\.simulation\.' --output-on-failure`.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.simulation.unit.{serial,mpi2}` | `test_simulation.cpp` (146) · `Simulation` (5 tests) | The manager records the expected observer states and solve counts for `advance` and `run`, keeps the open-periodic-open layout and the safety factor, selects the vacuum update without material, uses an explicit step, keeps independent observation schedules, and refuses invalid steps and (two ranks only) a rank with one cell. | self-consistency (call contract, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.simulation.unit.{serial,mpi2}` | `test_simulation.cpp` (218) · `Simulation` (6 tests) | The manager records the expected observer states and solve counts for `advance` and `run`, keeps the open-periodic-open layout and the safety factor, selects the vacuum update without material, uses an explicit step, keeps independent observation schedules, and refuses invalid steps and (two ranks only) a rank with one cell. Three solves with a source from `setSourceSampler` give the same bits in both potential slots as three solves with `writeSource` called by hand before each solve. | self-consistency (call contract, refusal, bitwise equality) | `unit`, `mpi` | 1.6 / 1.6 |
+|                                      |                                                      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |                                                             |               |           |
+
+## `core/source`: source of a rigid moving charge
+
+`test-chdr-source` tests `source::RigidChargeAlongZ` on 4 by 4 by 16 periodic cells of the
+width 0.5 with the vacuum solver in the staggered placement. Run the tests with
+`ctest --test-dir build -R '^chdr\.source\.' --output-on-failure`.
+
+| Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
+|---|---|---|---|---|---|
+| `chdr.source.unit.{serial,mpi2}` | `test_rigid_charge.cpp` (150) · `RigidChargeAlongZ` (3 tests) | For a charge that is neither Gaussian nor separable along z, moving with \f$\beta = 0.6\f$, the continuity ratio of `Monitors::continuity` stays below \f$10^{-14}\f$ at the source indices 1, 26, 27 (the reduction of \f$\beta t\f$ by whole periods changes there), 2000 and \f$10^6\f$. A uniform density 1.5 moving with \f$\beta = -0.4\f$ gives \f$\rho = 1.5\f$, \f$J_z = -0.6\f$ and \f$J_x = J_y = 0\f$ to \f$10^{-12}\f$. The collocated placement, a solver without loaded histories and \f$\beta = 1\f$ are refused. | integral form of the continuity equation; exact values; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 
 ## `core/input`: common input and SI units
 
@@ -469,7 +489,7 @@ and compares the two output files. Run them with
 |---|---|---|---|---|---|
 | `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp` (134) · `InterfaceEnergy` (2 tests) | An O1-VS slab (\f$\varepsilon_r=2.13\f$) evolves random histories for 50 solves, split across the slab face and along it: the vector and scalar potential invariants drift by at most `1e-12`, histories are bitwise equal to a one-rank replay, and energy records agree within `1e-14`. | one against two ranks; self-consistency | `unit`, `mpi` | 1.6 |
 | `chdr.diagnostics.monitors.{serial,mpi2}` | `test_monitors.cpp` (252) · `ChdrMonitors` (5 tests) | On rough data with Nyquist content, the normalized divergence and Faraday residuals stay at most `1e-12`, a planted E error is detected, the continuity residual matches a planted value \f$p\f$ (maximum \f$\lvert p\rvert\f$, L2 norm \f$\lvert p\rvert\sqrt{960}\f$, signed cell values) to `1e-12` of its scale, and wrong call order is refused. | exact lattice value (identities); refusal | `unit`, `mpi` | 1.7 / 1.7 |
-| `chdr.diagnostics.monitor-records.{serial,mpi2}` | `test_monitor_records.cpp` (112) · `ChdrMonitorRecords` (2 tests) | The normalized mismatch between the Gauss defect and its discrete formula is at most `1e-12`, and the report keeps this mismatch and the L2 norm of the defect after the live source changes. | exact lattice value; self-consistency | `unit`, `mpi` | 1.7 / 1.6 |
+| `chdr.diagnostics.monitor-records.{serial,mpi2}` | `test_monitor_records.cpp` (138) · `ChdrMonitorRecords` (3 tests) | The normalized mismatch between the Gauss defect and its discrete formula is at most `1e-12`, and the report keeps this mismatch and the L2 norm of the defect after the live source changes. `gaussDefect` with the retained source gives the defect of the report bit for bit, collocated and staggered (Standard, R2). | exact lattice value; self-consistency | `unit`, `mpi` | 1.7 / 1.6 |
 | `chdr.diagnostics.probe.{serial,mpi2}` | `test_probe.cpp` (178) · `FourierProbe` (5 tests) | `FourierProbe` refuses invalid input, its phase equals an integer reference to `2e-15` at steps near \f$2^{52}\f$, Hann weights match \f$\sin^2(\pi n/N)\f$, and (two ranks) an unowned box fails on all ranks. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp` (43) · `MurLayer` | E, B and raw-B probe boxes on Mur faces and the monitors on a Mur layout throw; a box one cell inside and a \f$\Phi\f$ box on the face do not. | refusal | `unit` | 1.6 |
 | `chdr.diagnostics.probe_wiring.{serial,mpi2}` | `test_probe_full.cpp` (665) · `FourierProbeSpectra` (4 tests) | Channel labels and coordinates equal fixed tables, a staggered plane equals the finite-window closed form to `1e-12` of its scale, and probes on an evolved mode equal the discrete samples. | exact lattice value | `unit`, `mpi` | 1.8 / 1.7 |

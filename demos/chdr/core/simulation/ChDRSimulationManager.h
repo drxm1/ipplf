@@ -21,6 +21,9 @@ namespace chdr::simulation {
      * and solver. Construction prepares storage; load() supplies initial histories.
      * BaseManager::run advances without an initial observation; advance(steps, observer)
      * additionally observes the starting state and temporarily installs that observer.
+     * BaseManager::run calls pre_step(), advance() and post_step() for every step. An optional
+     * source from setSourceSampler() is written in pre_step(), so every solve consumes the
+     * charge and current density of its own step. Without a source the source field stays zero.
      * All ranks supply identical settings and enter collective observations together.
      * The object cannot move because its fields and solver refer to its mesh and layout.
      */
@@ -68,6 +71,32 @@ namespace chdr::simulation {
             solver_m->evaluateInitialFields();
         }
 
+        /** @brief Write the charge and current density of this source before every solve.
+         * @tparam SourceSampler Device-copyable solver::FieldComponentSampler: charge density
+         * for component zero, Cartesian current density for components 1 through SpatialDim.
+         * @param sample The source, copied into the manager; it must not refer to host memory.
+         * @details pre_step() calls solver::writeSource with the source index completedSolves(),
+         * which is the index k of the next solve. The LevelContract gives the times and places
+         * of the samples; for R2 the solve k uses the charge density at \f$t_{k+1/2}\f$ and the
+         * current density at \f$t_k\f$ (core/base/docs/timePlacementConventionsR1R2.typ).
+         * A second call replaces the source. The source written last stays in the source field.
+         *
+         * Whether the sources are sampled just at the points or an integral/average for the cells
+         * is taken is up to the SourceSampler.
+         */
+        template <solver::FieldComponentSampler SourceSampler>
+        void setSourceSampler(SourceSampler sample) {
+            sourceWriter_m = [sample](Solver& solver) {
+                solver::writeSource(solver, sample, solver.completedSolves());
+            };
+        }
+
+        /// Write the source of the next solve, if setSourceSampler() has given one.
+        void pre_step() override {
+            if (sourceWriter_m)
+                sourceWriter_m(*solver_m);
+        }
+
         /// Advance the configured field solver by one timestep.
         void advance() override { solver_m->solve(); }
 
@@ -89,11 +118,10 @@ namespace chdr::simulation {
          * need only remain alive during this synchronous call. Restoration affects the callback,
          * not numerical state. Step labels continue across consecutive calls.
          */
-        template <class Callback>
-        void advance(int steps, Callback sample) {
+        void advance(int steps, Observer sample) {
             if (steps < 0)
                 throw std::invalid_argument("The number of simulation steps must be nonnegative");
-            auto previous = std::exchange(observer_m, Observer(std::move(sample)));
+            auto previous = std::exchange(observer_m, std::move(sample));
             try {
                 observeCurrentState();
                 ippl::BaseManager::run(steps);
@@ -153,8 +181,9 @@ namespace chdr::simulation {
             fields_m.getFL().updateLayout({left, right});
         }
 
-        /// Construct the selected material update or the explicitly requested unit-permittivity
-        /// path.
+        /// Construct the solver with the selected material formulation.
+        /// If formulation_m is empty, use the vacuum update,
+        /// requiring uniform unit permittivity.
         std::unique_ptr<Solver> makeSolver(const ChdrSolverSettings& settings) {
             if (settings.formulation_m)
                 return std::make_unique<Solver>(
@@ -171,5 +200,9 @@ namespace chdr::simulation {
         std::unique_ptr<material::MaterialOwner> owner_m;
         std::unique_ptr<Solver> solver_m;
         Observer observer_m;
+
+        /// Writes the source of the next solve into the solver's source field during pre_step().
+        /// Empty if none.
+        std::function<void(Solver&)> sourceWriter_m;
     };
 }  // namespace chdr::simulation

@@ -1,0 +1,5 @@
+schema_version: 1
+case: E24-C
+units: {system: normalized}
+parameters: {cells_per_mm: 4, ranks: 1}
+output: {directory: E24-C-p4}

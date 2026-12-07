@@ -1,0 +1,6 @@
+schema_version: 1
+case: E24-C
+units: {system: normalized}
+parameters: {cells_per_mm: 2, ranks: 1}
+run: {steps: 1000000}
+output: {directory: E24-C-long-p2}
