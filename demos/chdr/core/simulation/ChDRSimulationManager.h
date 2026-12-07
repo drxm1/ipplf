@@ -80,6 +80,8 @@ namespace chdr::simulation {
          * of the samples; for R2 the solve k uses the charge density at \f$t_{k+1/2}\f$ and the
          * current density at \f$t_k\f$ (core/base/docs/timePlacementConventionsR1R2.typ).
          * A second call replaces the source. The source written last stays in the source field.
+         * advance(steps, observer) observes step zero before the first pre_step(), so the source
+         * field has not been written yet during that initial observation.
          *
          * Whether the sources are sampled just at the points or an integral/average for the cells
          * is taken is up to the SourceSampler.

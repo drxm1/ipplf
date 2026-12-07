@@ -16,12 +16,13 @@ static_assert(chdr::SpatialDim == 3,
 namespace chdr::solver {
     /// Sample one component at spatial coordinates and time in solver units, returning double.
     template <class T>
-    concept FieldComponentSampler = requires(const T& sample, unsigned component) {
-        {
-            sample(double{} /* x */, double{} /* y */, double{} /* z */, double{} /* t */,
-                   component)
-        } -> std::same_as<double>;
-    };
+    concept FieldComponentSampler =
+        std::copy_constructible<T> && requires(const T& sample, unsigned component) {
+            {
+                sample(double{} /* x */, double{} /* y */, double{} /* z */, double{} /* t */,
+                       component)
+            } -> std::same_as<double>;
+        };
 
     /** @brief Construct mesh/layout ownership; allocate with initializeFieldStorage.
      * @pre All ranks must call it with identical arguments; lengths are finite and positive.

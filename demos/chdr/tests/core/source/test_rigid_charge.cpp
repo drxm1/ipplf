@@ -39,6 +39,7 @@ namespace {
             return 1.0;
         }
     };
+    static_assert(material::PermittivitySampler<Vacuum>);
 
     /// Zero potentials; the test needs only a loaded history and therefore a final time step.
     struct ZeroPotential {
