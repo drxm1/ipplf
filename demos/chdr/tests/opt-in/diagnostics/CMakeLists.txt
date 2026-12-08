@@ -7,7 +7,9 @@ add_ippl_test(
   test_monitors.cpp
   test_monitor_records.cpp
   test_probe.cpp
-  test_mur_layer.cpp)
+  test_mur_layer.cpp
+  test_spectral_flux.cpp
+  test_compensated_sums.cpp)
 # SerialReference.h (borrowed from tests/core/solver) brings in RankRecords.h, which uses JSON.
 target_link_libraries(test-chdr-diagnostics PRIVATE chdr-core chdr-diagnostics chdr-testing
                                                     nlohmann_json::nlohmann_json)
@@ -58,4 +60,7 @@ chdr_diagnostics_test(monitors "ChdrMonitors.*")
 chdr_diagnostics_test(monitor-records "ChdrMonitorRecords.*")
 chdr_diagnostics_test(probe "FourierProbe.*")
 chdr_diagnostics_test(mur-layer-refusals "MurLayer.ProbeAndMonitorRefusals" SERIAL_ONLY)
+# The two-rank entry splits the solver box along x across the surface normal to x.
+chdr_diagnostics_test(spectral-flux "SpectralFlux.*")
+chdr_diagnostics_test(compensated-sums "CompensatedSums.*" SERIAL_ONLY)
 include(ProbeTests.cmake)

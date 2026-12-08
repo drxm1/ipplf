@@ -6,4 +6,6 @@
   = Opt-in diagnostics
 
   #include "./docs/scPotentialEnergies.typ"
+  #include "./docs/scFourierProbe.typ"
+  #include "./docs/scSpectralFlux.typ"
 ]
