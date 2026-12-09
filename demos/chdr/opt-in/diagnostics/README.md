@@ -278,9 +278,9 @@ A `Current` channel reads the source field. After \f$k\f$ solves the program wri
 index \f$k\f$ for the next solve, but only after the observation. At the observation the source
 field therefore still holds the index `LevelContract::sourceIndexAtObservation(k)` \f$=k-1\f$, the
 source of the last solve. The contract label of the current is relative to the source index, and
-the probe adds twice the difference of the two indices. With the current label zero of
-`LevelContract`, the sample after \f$k\f$ solves is \f$J^{k-1}\f$ at \f$t_{k-1}\f$, with
-\f$m_c=-2\f$ and the phase \f$e^{2\pi i\nu(k-1)}\f$. The probe does not average two source
+`LevelContract::observationLabel` adds twice the difference of the two indices. With the current
+label zero of `LevelContract`, the sample after \f$k\f$ solves is \f$J^{k-1}\f$ at \f$t_{k-1}\f$,
+with \f$m_c=-2\f$ and the phase \f$e^{2\pi i\nu(k-1)}\f$. The probe does not average two source
 indices.
 
 **Contract.**

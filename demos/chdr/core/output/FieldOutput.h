@@ -275,7 +275,11 @@ namespace chdr::output {
 
         /** @brief Resolve sampling metadata through the existing LevelContract methods.
          * @details The contract owns the time and placement rules; no reconstruction is
-         * performed here. In particular, labelTime preserves the R1 electric restriction.
+         * performed here. A frame is an observation: it follows a solve and comes before the
+         * source of the next solve is written. LevelContract::observationTime therefore gives
+         * a current field the time of the source of the last solve, \f$t_{k-1}\f$ after
+         * \f$k\f$ solves, and every other quantity its labelTime(). In particular, the R1
+         * electric restriction holds.
          */
         inline VectorMetadata resolveVector(const VectorFieldSnapshot& field,
                                             const LevelContract& contract, const FrameRecord& frame,
@@ -286,7 +290,7 @@ namespace chdr::output {
             VectorMetadata result{
                 field.name_m,
                 field.quantity_m,
-                contract.labelTime(field.quantity_m, frame.step_m, frame.dt_m, phiIsZero)
+                contract.observationTime(field.quantity_m, frame.step_m, frame.dt_m, phiIsZero)
                     * timeScale,
                 field.valueScale_m,
                 {}};

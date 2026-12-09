@@ -98,15 +98,13 @@ namespace chdr::diagnostics {
      * e^{2\pi i\nu(k_0+n+m_c/2)}\f$
      * [oskooi2010meep, Sec. 5.1, Eq. (6); oskooi2013sources, Sec. 4.3,
      * Eq. (4.6), with its normalization converted to forward factor one].
-     * LevelContract supplies the integer half-step offset \f$m_c\f$:
+     * LevelContract::observationLabel supplies the integer half-step offset \f$m_c\f$:
      * \f$f_c[k]\f$ represents the channel at \f$(k+m_c/2)\Delta t\f$.
      * A current channel reads the source field. After \f$k\f$ solves the caller writes the
      * source for the next solve only after the observation, so at the observation this field
-     * holds the source index LevelContract::sourceIndexAtObservation(k). The contract label
-     * of the current is relative to that index, and \f$m_c\f$ therefore adds twice the
-     * difference of the two indices. With the current label zero of LevelContract, the sample
-     * after \f$k\f$ solves is \f$J^{k-1}\f$, with \f$m_c=-2\f$ and the phase
-     * \f$e^{2\pi i\nu(k-1)}\f$.
+     * holds the source index LevelContract::sourceIndexAtObservation(k). With the current
+     * label zero of LevelContract, the sample after \f$k\f$ solves is \f$J^{k-1}\f$, with
+     * \f$m_c=-2\f$ and the phase \f$e^{2\pi i\nu(k-1)}\f$.
      * Here \f$\nu\f$ is cycles per step and \f$\omega=2\pi\nu/\Delta t\f$.
      * The kernel has positive time phase. The factor \f$\Delta t\f$ is the
      * rectangle-rule integration weight; no division by the sample/window count
@@ -310,7 +308,8 @@ namespace chdr::diagnostics {
             for (const auto channel : channels) {
                 validateChannel(channel);
                 record_m.channels_m.push_back(
-                    {channel, channelLabel(channel.quantity_m),
+                    {channel,
+                     record_m.levels_m.observationLabel(channel.quantity_m, record_m.phiIsZero_m),
                      record_m.levels_m.positionOffset(channel.quantity_m, channel.component_m)});
             }
         }
@@ -328,22 +327,6 @@ namespace chdr::diagnostics {
                 && LevelContract::sourceIndexAtObservation(record_m.firstStep_m) < 0)
                 throw std::invalid_argument(
                     "A current channel needs a gate after step zero, where no source is written");
-        }
-
-        /** @brief Half-step label of a channel, relative to the completed-solve count.
-         * @details The contract label of an output is relative to the completed-solve count
-         * \f$k\f$. The contract label of the current is relative to its source index, which is
-         * LevelContract::sourceIndexAtObservation(k) at the observation. The label of the
-         * current channel therefore adds twice the difference of the two indices. The
-         * difference does not depend on \f$k\f$, so the first step of the gate gives it.
-         */
-        HalfStepOffset channelLabel(Quantity quantity) const {
-            const auto label = record_m.levels_m.halfStepLabel(quantity, record_m.phiIsZero_m);
-            if (quantity != Quantity::Current)
-                return label;
-            const auto first = record_m.firstStep_m;
-            const auto lag   = LevelContract::sourceIndexAtObservation(first) - first;
-            return HalfStepOffset{label.count() + int(2 * lag)};
         }
 
         /** @brief Quantities that a box on the outermost layer of a nonperiodic axis refuses.
