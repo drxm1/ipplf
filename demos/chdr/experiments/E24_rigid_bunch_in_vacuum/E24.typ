@@ -123,13 +123,6 @@
 })
 
 = Experiment E24 detailed specs <experiment-e24>
-// 2026-12-01: the user accepted this specification. The same day one independent reviewer
-// checked it (private/tasks/EXPERIMENTS-E24/reviews/spec-review-answer.md). Changes after the
-// acceptance, all from that review: the field of the sheets is exact for the amounts (expected
-// behaviour, start); the gauge residual needs two start values; the reported residual ratios are
-// of third order; how the residuals are evaluated at sparse observations; the copies of the
-// source; the relation to the one-dimensional reference; the purpose of r_M and s_F; the rank
-// run; coordinates, rounding, keys and byte layout of the output.
 
 E24 is the first experiment with a source.
 The box is periodic in all three directions.
@@ -493,7 +486,8 @@ $ <E24-continuum-start-residual>
 (deduction, the expansion of @E24-point-residual with $phi$ in place of $rho$).
 
 == Experiment E24 measurements <E24-measurements>
-After $n$ solves the R2 fields $vb(E)^"num"$ and $vb(B)^"num"$ have the time $t_(n-1\/2)$, and each component has its own place (@sec-spatial-placement).
+After $n$ solves the R2 fields are $vb(E)^("num", n-1\/2)$ and $vb(B)^("num", n-1\/2)$, at the time $t_(n-1\/2)$, and each component has its own place (@sec-spatial-placement).
+At step 0 they are at $t_(-1\/2)$.
 A reference field is always evaluated at the place and the time of the sample that it is compared with.
 
 === E24.meas01: Continuity, gauge condition and Gauss's law
@@ -536,26 +530,26 @@ $E_z$ has none, and we take its layer at $x = h\/2$, the samples of the cells wi
 Let $(y_j^F, z_k^F)$ be the place of the sample of $F$ in this layer that belongs to the cell indices $j$ and $k$.
 For the integers $n_y$ and $m$, with $k_y = 2 pi n_y\/L_y$ and $k_z = 2 pi m\/L_z$, and after every solve $n$,
 $
-  a_F^n (n_y, m) & = 1/(N_y N_z) sum_(j,k) F_(j k)^("num", n-1\/2) thin e^(-i (k_y y_j^F + k_z (z_k^F - beta t_(n-1\/2)))), \
-  c_F^n (n_y, m) & = (a_F^n (n_y, m)) / (a_F^("ref", n) (n_y, m)).
+  a_F^(n-1\/2) (n_y, m) & = 1/(N_y N_z) sum_(j,k) F_(j k)^("num", n-1\/2) thin e^(-i (k_y y_j^F + k_z (z_k^F - beta t_(n-1\/2)))), \
+  c_F^(n-1\/2) (n_y, m) & = (a_F^(n-1\/2) (n_y, m)) / (a_F^("ref", n-1\/2) (n_y, m)).
 $ <E24-plane-coefficient>
-$a_F^("ref", n)$ is the same sum over the continuum field of @E24-reference-fields.
-The factor $e^(i k_z beta t)$ follows the bunches, so $c_F^n$ does not depend on $n$ for a field that moves with them.
-The program evaluates $c_F^n$ after every solve, from $n = 0$ to the last step $n_T$, and reports
+$a_F^("ref", n-1\/2)$ is the same sum over the continuum field of @E24-reference-fields.
+The factor $e^(i k_z beta t)$ follows the bunches, so $c_F^(n-1\/2)$ does not depend on $n$ for a field that moves with them.
+The program evaluates $c_F^(n-1\/2)$ after every solve, from $n = 0$ to the last step $n_T$, and reports
 $
-  macron(c)_F = 1/(n_T + 1) sum_(n=0)^(n_T) c_F^n, quad
+  macron(c)_F = 1/(n_T + 1) sum_(n=0)^(n_T) c_F^(n-1\/2), quad
   e_F^"amp" = abs(macron(c)_F) - 1, quad e_F^"ph" = arg macron(c)_F, quad
-  s_F = max_n abs(c_F^n - macron(c)_F),
+  s_F = max_n abs(c_F^(n-1\/2) - macron(c)_F),
 $ <E24-plane-errors>
 for $n_y = 0, 1, 2$ and $m = 1, ..., #highest-line$.
 
 The part of the field that the charged slices $z = "const"$ make is measured separately.
 With the mean of $E_z$ over the cross section,
 $
-  macron(E)_k^n = 1/(N_x N_y) sum_(i,j) E_(z,(i,j,k)+1/2 bold(e)_z)^("num", n-1\/2), quad
-  a_"S"^n (m) = 1/N_z sum_k macron(E)_k^n thin e^(-i k_z (z_k + h\/2 - beta t_(n-1\/2))),
+  macron(E)_k^(n-1\/2) = 1/(N_x N_y) sum_(i,j) E_(z,(i,j,k)+1/2 bold(e)_z)^("num", n-1\/2), quad
+  a_"S"^(n-1\/2) (m) = 1/N_z sum_k macron(E)_k^(n-1\/2) thin e^(-i k_z (z_k + h\/2 - beta t_(n-1\/2))),
 $ <E24-sheet-coefficient>
-the coefficient $c_"S"^n (m)$ and the numbers $macron(c)_"S"$, $e_"S"^"amp"$, $e_"S"^"ph"$ and $s_"S"$ follow as above.
+the coefficient $c_"S"^(n-1\/2) (m)$ and the numbers $macron(c)_"S"$, $e_"S"^"amp"$, $e_"S"^"ph"$ and $s_"S"$ follow as above.
 
 *Purpose:* $e_F^"amp"$ and $e_F^"ph"$ are the error of the field at the later dielectric interface, for the frequency $f_m$ and the wavenumber $k_y$.
 These are the two numbers that label one problem of the one-dimensional reference calculation.
@@ -567,8 +561,8 @@ Their potentials are $gamma^2$ times the potentials of a charge at rest with the
 === E24.meas03: Field that does not move with the bunches, and total error
 The energy of two fields is
 $
-  U(vb(E), vb(B)) = h^3/2 sum_(bold(i),c)
-  (abs(E_(c,bold(i)+bold(delta)_c^E))^2 + abs(B_(c,bold(i)+bold(delta)_c^B))^2).
+  U(vb(E), vb(B)) = h^3/2 sum_(bold(i),d)
+  (abs(E_(d,bold(i)+bold(delta)_d^E))^2 + abs(B_(d,bold(i)+bold(delta)_d^B))^2).
 $ <E24-energy>
 The solver stores only potentials.
 After the solve $n$ it computes its fields from the potentials of the steps $n - 1$ and $n$ with the differences of @sec-O1VS-operators (@sec-time-placement):
@@ -576,16 +570,15 @@ $
   vb(E)^(n-1\/2) = -(vb(A)^n - vb(A)^(n-1))/h_t - grad phi^(n-1\/2), quad
   vb(B)^(n-1\/2) = 1/2 curl (vb(A)^n + vb(A)^(n-1)).
 $ <E24-field-formula>
-Let $vb(E)^"M"$ and $vb(B)^"M"$ be the fields that @E24-field-formula gives for the potentials of the steady state of the mesh (@E24-mesh-state).
+Let $vb(E)^("M", n-1\/2)$ and $vb(B)^("M", n-1\/2)$ be the fields that @E24-field-formula gives for the potentials of the steady state of the mesh (@E24-mesh-state).
 They are a formula evaluated on the mesh, not the result of a run.
-Let $vb(E)^"ref"$ and $vb(B)^"ref"$ be the continuum fields of @E24-reference-fields. At an observation after the solve $n$,
+Let $vb(E)^("ref", n-1\/2)$ and $vb(B)^("ref", n-1\/2)$ be the continuum fields of @E24-reference-fields. At an observation after the solve $n$,
 $
-  r_"M"^n = sqrt(U(vb(E)^"num" - vb(E)^"M", thin vb(B)^"num" - vb(B)^"M") / U(vb(E)^"M", vb(B)^"M")), quad
-  r_"C"^n = sqrt(U(vb(E)^"num" - vb(E)^"ref", thin vb(B)^"num" - vb(B)^"ref") / U(vb(E)^"ref", vb(B)^"ref")),
+  r_"M"^(n-1\/2) & = sqrt(U(vb(E)^("num", n-1\/2) - vb(E)^("M", n-1\/2), thin vb(B)^("num", n-1\/2) - vb(B)^("M", n-1\/2)) / U(vb(E)^("M", n-1\/2), thin vb(B)^("M", n-1\/2))), \
+  r_"C"^(n-1\/2) & = sqrt(U(vb(E)^("num", n-1\/2) - vb(E)^("ref", n-1\/2), thin vb(B)^("num", n-1\/2) - vb(B)^("ref", n-1\/2)) / U(vb(E)^("ref", n-1\/2), thin vb(B)^("ref", n-1\/2))).
 $ <E24-field-residuals>
-with all fields at $t_(n-1\/2)$.
 E24 and E24-C use the state of @E24-mesh-state for the amounts, and E24-P uses it for the point values.
-The program also saves $U^n = U(vb(E)^"num", vb(B)^"num")$.
+The program also saves $U^(n-1\/2) = U(vb(E)^("num", n-1\/2), vb(B)^("num", n-1\/2))$.
 
 *Purpose:* $r_"C"$ is the error of the field against the continuum. It is the accuracy of the run.
 $r_"M"$ is the distance of the run from the steady state of the mesh.
@@ -672,10 +665,10 @@ Each run writes the following files. A time is that of the R2 fields, $t_(n-1\/2
   [`plane_modes.csv`],
   [
     E24.meas02. One row per component and line, with the columns `component`, `n_y`, `m`, `c_re`, `c_im`, `spread` and `reference_abs`:
-    the component (`Ex`, `By`, `Ez`, or `Ez_mean` for $c_"S"$ with `n_y` = 0), $n_y$, $m$, the real and imaginary part of $macron(c)_F$, $s_F$, and $abs(a_F^("ref", 0))$.
+    the component (`Ex`, `By`, `Ez`, or `Ez_mean` for $c_"S"$ with `n_y` = 0), $n_y$, $m$, the real and imaginary part of $macron(c)_F$, $s_F$, and $abs(a_F^("ref", -1\/2))$.
   ],
   [`plane_history.csv`],
-  [E24.meas02 at the observations of E24.meas01, with the columns `step`, `time`, `component`, `n_y`, `m`, `c_re` and `c_im` of $c_F^n$.
+  [E24.meas02 at the observations of E24.meas01, with the columns `step`, `time`, `component`, `n_y`, `m`, `c_re` and `c_im` of $c_F^(n-1\/2)$.
     The components are those of `plane_modes.csv`, including `Ez_mean`.],
   [`field_errors.csv`],
   [E24.meas03. One row per observation, with the columns `step`, `time`, `r_M`, `r_C` and `U`.],
@@ -697,7 +690,7 @@ Each component is taken at its own place in the cell, which is at $y = h\/2$ or 
 This layer lies next to the plane $y = 0$, which contains the axis of the bunch.
 For each cell $bold(i) = (i, j_0, k)$ of the layer the program saves three densities,
 $
-  u_bold(i) (vb(E), vb(B)) = 1/2 sum_c (abs(E_(c,bold(i)+bold(delta)_c^E))^2 + abs(B_(c,bold(i)+bold(delta)_c^B))^2),
+  u_bold(i) (vb(E), vb(B)) = 1/2 sum_d (abs(E_(d,bold(i)+bold(delta)_d^E))^2 + abs(B_(d,bold(i)+bold(delta)_d^B))^2),
 $ <E24-slice-density>
 for the numerical field $(vb(E)^"num", vb(B)^"num")$, for the field that does not move with the bunches $(vb(E)^"num" - vb(E)^"M", vb(B)^"num" - vb(B)^"M")$,
 and for the error $(vb(E)^"num" - vb(E)^"ref", vb(B)^"num" - vb(B)^"ref")$, with the fields of E24.meas03.
@@ -736,10 +729,10 @@ It is not defined if one of the two errors is zero, and the table then says so.
   The same for $n_y = 1, 2$, without $c_"S"$, which has $n_y = 0$ only.
   A table with the observed orders of $e_F$ for each line and each pair of levels.
   The same figure for E24, E24-P and E24-C on $p = 4$ and $p = 8$.
-  Each line is marked with $abs(a_F^("ref", 0))$ relative to the largest value of its component, from `plane_modes.csv`.
+  Each line is marked with $abs(a_F^("ref", -1\/2))$ relative to the largest value of its component, from `plane_modes.csv`.
   The largest $s_F$ of each run.
 - *Field that does not move with the bunches, and total error (E24.meas03).* $r_"M"$ and $r_"C"$ against the time in passes, for every run, on logarithmic axes.
-  The long runs in a separate figure, with $U^n\/U^0 - 1$.
+  The long runs in a separate figure, with $U^(n-1\/2)\/U^(-1\/2) - 1$.
 - *Steady state of the mesh.* A table with `smallest_denominator_ratio` and `smallest_denominator_mode` of each level, from `run.json`.
 - *Ranks.* The largest relative difference between `E24-ranks4-p4.yaml` and `E24-p4.yaml` for each saved file.
 
