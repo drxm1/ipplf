@@ -69,8 +69,9 @@
   In R2 the samples are $E^(n-1/2)$ and the magnetic field $B^(n-1/2)$ that is averaged over both slots.
   `spectralFlux` reads the time level and the location of each channel from the record.
   It refuses a record in which the time levels of $vb(E)$ and $vb(B)$ differ, which is the case in R1.
-  In the collocated placement all six samples lie at the cell center $bold(i)$.
-  The function then omits the mean and reads the layer $i_S$ alone, and the plane of the flux passes through the cell centers of that layer.
+  It also refuses the collocated placement.
+  There the centered difference $D_c$ couples a cell layer only with its two neighbours, and Ampère's law with the centered curl does not hold, because the Laplacian of the update differs from $D_c dot D_c$.
+  No product of $vb(E)$ and $vb(B)$ samples near the plane is then the energy flux of the update (deduction).
 
   `fluxProbeBox` returns the box that the probe of a surface needs, and `fluxProbeChannels` returns the four tangential channels.
   The limits of the probe apply to this box (@sec-fourier-probe).

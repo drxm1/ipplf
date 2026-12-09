@@ -365,18 +365,16 @@ if (rank == 0)
 **Surface.** `FluxSurface` holds the normal axis \f$d\f$, the orientation \f$s=\pm1\f$, the global
 layer index \f$i_S\f$ and an inclusive rectangle \f$R\f$ of global index pairs \f$(i_a,i_b)\f$, with
 \f$a=(d+1)\bmod3\f$ and \f$b=(d+2)\bmod3\f$, so that \f$\mathbf e_a\times\mathbf e_b=\mathbf e_d\f$.
-The flux along \f$s\mathbf e_d\f$ counts as positive. In the staggered reading the surface consists
-of the positive cell faces normal to \f$d\f$ of the cells of layer \f$i_S\f$ over \f$R\f$. In the
-collocated reading its plane passes through the cell centers of these cells.
-`fluxProbeBox(surface, contract)` returns the layers \f$i_S\f$ and \f$i_S+1\f$ over \f$R\f$ in the
-staggered reading and the layer \f$i_S\f$ alone in the collocated reading. The probe constructor
-checks this box against the global index range \f$[g_0,g_1]\f$ of each axis with two rules. First,
-the box must lie inside the range, also on a periodic axis, so in the staggered reading \f$i_S\f$
-cannot be the last layer of an axis. Second, on an axis that is not periodic, a box with an E, B
-or raw-B channel must not start at \f$g_0\f$ and must not end at \f$g_1\f$ (see the probe
-contract above). For the flux channels this requires \f$g_0<i_S\f$ and \f$i_S+1<g_1\f$
-(staggered) or \f$g_0<i_S<g_1\f$ (collocated) on a non-periodic normal axis, and \f$R\f$ strictly
-inside \f$[g_0,g_1]\f$ on a non-periodic tangential axis. `fluxProbeChannels(surface)` returns
+The flux along \f$s\mathbf e_d\f$ counts as positive. The surface consists of the positive cell
+faces normal to \f$d\f$ of the cells of layer \f$i_S\f$ over \f$R\f$. The flux needs the staggered
+reading (see **Readings**). `fluxProbeBox(surface, contract)` returns the layers \f$i_S\f$ and
+\f$i_S+1\f$ over \f$R\f$. The probe constructor checks this box against the global index range
+\f$[g_0,g_1]\f$ of each axis with two rules. First, the box must lie inside the range, also on a
+periodic axis, so \f$i_S\f$ cannot be the last layer of an axis. Second, on an axis that is not
+periodic, a box with an E, B or raw-B channel must not start at \f$g_0\f$ and must not end at
+\f$g_1\f$ (see the probe contract above). For the flux channels this requires \f$g_0<i_S\f$ and
+\f$i_S+1<g_1\f$ on a non-periodic normal axis, and \f$R\f$ strictly inside \f$[g_0,g_1]\f$ on a
+non-periodic tangential axis. `fluxProbeChannels(surface)` returns
 \f$E_a\f$, \f$E_b\f$, \f$B_a\f$ and \f$B_b\f$. A record may hold more channels and cells, in any
 order: `spectralFlux` finds its channels by quantity and component and its cells by global index.
 
@@ -398,8 +396,8 @@ transformed amplitudes, because the transform of the instantaneous flux is not t
 transforms [oskooi2010meep, section 5.1, footnote 3]. The unit is the solver energy times the
 solver time. There is no division by the sample count, the window sum or the area.
 
-**Pairing.** The pairing is the energy flux of the leapfrog scheme (deduction). The reconstructed
-fields obey \f$(B^n-B^{n-1})/\Delta t=-C_+E^{n-1/2}\f$ with the forward curl \f$C_+\f$. Without
+**Pairing.** In the staggered reading the pairing is the energy flux of the leapfrog scheme
+(deduction). The reconstructed fields obey \f$(B^n-B^{n-1})/\Delta t=-C_+E^{n-1/2}\f$ with the forward curl \f$C_+\f$. Without
 charge, current and gauge residual they also obey
 \f$\varepsilon(E^{n+1/2}-E^{n-1/2})/\Delta t=C_-B^n\f$ with the backward curl \f$C_-\f$. Insertion
 of both laws into the change of the discrete field energy of a slab of cell layers leaves only the
@@ -415,17 +413,23 @@ Eqs. (3.50)-(3.52)].
 
 **Readings.** `spectralFlux` takes the time and the position of each factor from the record, that
 is, from the half-step labels and position offsets that the probe resolved from the solver's
-`LevelContract`. The four channels must have one half-step label, which refuses R1. For each pair
-\f$(E_a,B_b)\f$ and \f$(E_b,B_a)\f$, equal tangential offsets and a magnetic offset along \f$d\f$
-that is one half larger than the electric one give the staggered reading with the two-layer mean.
-Equal offsets in all three directions give the collocated reading without the mean. Both pairs
-must give the same reading, and every other combination is refused. The mean is linear, so it
-acts on the transformed amplitudes and not on the time samples (deduction).
+`LevelContract`. The four channels must have one half-step label, which refuses R1. Both pairs
+\f$(E_a,B_b)\f$ and \f$(E_b,B_a)\f$ must have equal tangential offsets and a magnetic offset along
+\f$d\f$ that is one half larger than the electric one. This is the staggered reading, and the
+two-layer mean then places E at the magnetic sample. The mean is linear, so it acts on the
+transformed amplitudes and not on the time samples (deduction). Every other combination is
+refused, also the collocated reading. There no product of E and B samples near the plane is the
+energy flux of the update (deduction): the centered difference \f$D_c\f$ couples a cell layer only
+with its two neighbours, so a summation by parts across the plane gives products of E in one
+layer with B in the next layer. In addition, Ampère's law with the centered curl does not hold,
+because the Laplacian of the update differs from \f$D_c\cdot D_c\f$ (`core/solver/README.md`,
+section "Operators"). The energy balance of a region could therefore not close.
 
 **Refusals.** `spectralFlux` throws `std::invalid_argument` for an invalid surface, a record
 without complete values (the record of a rank other than zero), a missing tangential channel,
-half-step labels that differ, other component positions, or a required cell that is missing or
-listed twice. `fluxProbeBox` refuses an invalid surface and other component positions too.
+half-step labels that differ, component positions other than the staggered reading, or a required
+cell that is missing or listed twice. `fluxProbeBox` refuses an invalid surface and a contract
+with other component positions too.
 
 **Summation.** The terms (`firstTerm_m`, `secondTerm_m`) and the sums of the magnitudes of their
 summands (`firstTermAbsoluteSum_m`, `secondTermAbsoluteSum_m`) are compensated sums
@@ -445,8 +449,8 @@ unless both records hold complete values and agree exactly in the gate, \f$\Delt
 window, the `LevelContract` with `phiIsZero_m`, the frequencies, the channels with their labels
 and offsets, and the cell indices in the same order on the same origin and spacing.
 
-**Cost.** Per frequency, `spectralFlux` reads six complex values per cell of \f$R\f$ in the
-staggered reading and four in the collocated reading. With the summands it allocates
+**Cost.** Per frequency, `spectralFlux` reads six complex values per cell of \f$R\f$. With the
+summands it allocates
 \f$2F\lvert R\rvert\f$ doubles. It uses no device memory and writes no file.
 
 ## Potential invariants (`FieldEnergy.h`)
@@ -578,7 +582,7 @@ their measured maxima; `ctest -V` shows them.
 | `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp`, `MurLayer.ProbeAndMonitorRefusals` | In both readings, field and current probes refused on the outermost Mur layer and potentials accepted there; `Monitors` refused on a layout with a nonperiodic axis |
 | `chdr.diagnostics.probe_wiring` | `test_probe_full.cpp`, four `FourierProbeSpectra` tests | Label-shift factor \f$e^{i\pi\nu}\f$; channel labels and coordinates for each supported reading and reconstruction; staggered plane against the closed form; `SolverFourierProbe` on an evolving mode in five solver configurations |
 | `chdr.diagnostics.probe.ranks` | `compare_probe_ranks.py`, `test_probe_full.cpp`, `FourierProbeSpectra.FrozenGatesAndNaNGhosts` | On one and two ranks: two planes (rectangle and Hann) and six points over 100000 steps with NaN in every halo, each value within \f$10^{-12}R\f$ of a long-double closed form; a wrong half-step label differs by at least \f$10^{-6}R\f$; the outputs at both rank counts agree within \f$10^{-14}R\f$ |
-| `chdr.diagnostics.spectral-flux` | `test_spectral_flux.cpp`, `SpectralFlux.*` | Hand-made records of a sampled plane wave with free complex amplitudes, three normals, both orientations, reversed cell order and the collocated reading: both terms within \f$10^{-13}\f$ of their magnitude sums; refusals; exact `subtract`. O1-VS solver, \f$\varepsilon=2.13\f$, staggered R2, lattice plane wave over two periods, three cross-sections: both terms within \f$10^{-14}\f$ of the lattice value, flux at an empty bin below \f$10^{-28}\f$ of the magnitude sums; on two ranks the layers \f$i_S\f$ and \f$i_S+1\f$ normal to x lie on different ranks |
+| `chdr.diagnostics.spectral-flux` | `test_spectral_flux.cpp`, `SpectralFlux.*` | Hand-made records of a sampled plane wave with free complex amplitudes, three normals, both orientations and reversed cell order: both terms within \f$10^{-13}\f$ of their magnitude sums; refusals, also of the collocated reading; exact `subtract`. O1-VS solver, \f$\varepsilon=2.13\f$, staggered R2, lattice plane wave over two periods, three cross-sections: both terms within \f$10^{-14}\f$ of the lattice value, flux at an empty bin below \f$10^{-28}\f$ of the magnitude sums; on two ranks the layers \f$i_S\f$ and \f$i_S+1\f$ normal to x lie on different ranks |
 | `chdr.diagnostics.compensated-sums.serial` | `test_compensated_sums.cpp`, `CompensatedSums.*` | The terms \f$1\f$, \f$10^{100}\f$, \f$1\f$, \f$-10^{100}\f$ give 0 in plain addition and exactly 2 compensated; `merge` of two partial sums gives the same 2, and a second slot keeps its own exact sum |
 
 \f$R=\Delta t\,S_1\sum_s\lvert a_s\rvert\f$ bounds the transform of the test signal with tone

@@ -9,14 +9,14 @@
  *   whole tangential periods over \f$R\f$. For the three normals and both orientations of the
  *   staggered reading the terms equal
  *   \f$\Phi_S^{(1)}=2sA\cos(k_dh_d/2)\,\mathrm{Re}(E_{0,a}B^*_{0,b})\f$ and
- *   \f$\Phi_S^{(2)}=-2sA\cos(k_dh_d/2)\,\mathrm{Re}(E_{0,b}B^*_{0,a})\f$ at two frequencies,
- *   and the collocated reading gives the same without the cosine factor. The channel order of
- *   the records differs from that of fluxProbeChannels() and holds the normal E as well. The
- *   negative orientations list the cells in reverse order. The electric amplitude of one layer
- *   alone would give \f$\mathrm{Re}(E_{0,a}B^*_{0,b}e^{\mp ik_dh_d/2})\f$, so a missing mean is
- *   detected.
- * - HostRefusals: differing half-step labels, a missing channel, a missing layer and other
- *   component positions throw std::invalid_argument.
+ *   \f$\Phi_S^{(2)}=-2sA\cos(k_dh_d/2)\,\mathrm{Re}(E_{0,b}B^*_{0,a})\f$ at two frequencies.
+ *   The channel order of the records differs from that of fluxProbeChannels() and holds the
+ *   normal E as well. The negative orientations list the cells in reverse order. The electric
+ *   amplitude of one layer alone would give \f$\mathrm{Re}(E_{0,a}B^*_{0,b}e^{\mp ik_dh_d/2})\f$,
+ *   so a missing mean is detected.
+ * - HostRefusals: differing half-step labels, a missing channel, a missing layer, other
+ *   component positions and the collocated reading (in the record and in fluxProbeBox()) throw
+ *   std::invalid_argument.
  * - Subtract: subtract() gives the difference of the values and refuses records with other
  *   frequencies or another cell order.
  * - SolverPlaneWave: an O1-VS solver (R2, staggered, \f$\varepsilon_r=2.13\f$) evolves the
@@ -194,15 +194,15 @@ namespace {
         return record;
     }
 
-    /// Expected terms of HostPlaneWave; meanFactor is \f$\cos(k_dh_d/2)\f$ or one.
-    std::array<double, 2> hostExpected(const FluxSurface& surface, std::size_t frequency,
-                                       double meanFactor) {
+    /// Expected terms of HostPlaneWave. The mean over two layers gives the factor
+    /// \f$\cos(k_dh_d/2)\f$ with \f$k_dh_d=0.9\f$ of hostWaveNumber().
+    std::array<double, 2> hostExpected(const FluxSurface& surface, std::size_t frequency) {
         const unsigned d = surface.normal_m, a = axisA(d), b = axisB(d);
         const double area    = 4 * SPACING[a] * 5 * SPACING[b];
         const auto amplitude = [&](Quantity quantity, unsigned component) {
             return hostAmplitude({quantity, component}, d, frequency);
         };
-        const double scale = 2 * surface.orientation_m * area * meanFactor;
+        const double scale = 2 * surface.orientation_m * area * std::cos(0.45);
         const Complex first =
             amplitude(Quantity::Electric, a) * std::conj(amplitude(Quantity::Magnetic, b));
         const Complex second =
@@ -211,11 +211,11 @@ namespace {
     }
 
     /// Return the largest error of both terms over the frequencies, relative to the absolute sum.
-    double hostError(const ProbeRecord& record, const FluxSurface& surface, double meanFactor) {
+    double hostError(const ProbeRecord& record, const FluxSurface& surface) {
         const auto spectrum = spectralFlux(record, surface);
         double error        = 0;
         for (std::size_t f = 0; f < record.frequencies_m.size(); ++f) {
-            const auto expected = hostExpected(surface, f, meanFactor);
+            const auto expected = hostExpected(surface, f);
             const auto& terms   = spectrum.terms_m[f];
             const double first =
                 std::abs(terms.firstTerm_m - expected[0]) / terms.firstTermAbsoluteSum_m;
@@ -226,35 +226,38 @@ namespace {
         return error;
     }
 
-    /// Three normals, both orientations and two frequencies in the staggered reading, and one
-    /// normal in the collocated reading; error within 1e-13 of the absolute sum of each term.
+    /// Three normals, both orientations and two frequencies in the staggered reading; error
+    /// within 1e-13 of the absolute sum of each term.
     TEST(SpectralFlux, HostPlaneWave) {
         double error = 0;
         for (unsigned normal = 0; normal < SpatialDim; ++normal)
             for (int orientation : {1, -1}) {
                 const auto surface = hostSurface(normal, orientation);
                 const auto record  = hostRecord(STAGGERED, surface, orientation < 0);
-                error              = std::max(error, hostError(record, surface, std::cos(0.45)));
+                error              = std::max(error, hostError(record, surface));
             }
-        const auto surface = hostSurface(1, 1);
-        error = std::max(error, hostError(hostRecord(COLLOCATED, surface, true), surface, 1.0));
         std::cout << "spectral_flux host max_error/absolute_sum=" << std::setprecision(3) << error
                   << '\n';
         EXPECT_LE(error, HOST_TOLERANCE);
     }
 
-    /// A magnetic label of R1, a missing \f$E_a\f$, a missing layer \f$i_S+2\f$ and an
-    /// \f$E_a\f$ in the plane of \f$B_b\f$ throw std::invalid_argument.
+    /// A magnetic label of R1, a missing \f$E_a\f$, a missing layer \f$i_S+2\f$, an \f$E_a\f$
+    /// in the plane of \f$B_b\f$ and the collocated positions of all channels throw
+    /// std::invalid_argument, and so does fluxProbeBox() for the collocated contract.
     TEST(SpectralFlux, HostRefusals) {
         const auto surface = hostSurface(0, 1);
         const auto record  = hostRecord(STAGGERED, surface, false);
         // Channel 0 is B_z = B_b and channel 4 is E_y = E_a (hostChannels for the normal x).
-        std::vector<ProbeRecord> refused(3, record);
+        std::vector<ProbeRecord> refused(4, record);
         refused[0].channels_m[0].halfStepLabel_m       = HalfStepOffset{0};
         refused[1].channels_m[4].channel_m.component_m = 0;
         refused[2].channels_m[4].offset_m[0]           = 0.5;
+        for (auto& channel : refused[3].channels_m)
+            channel.offset_m = COLLOCATED.positionOffset(channel.channel_m.quantity_m,
+                                                         channel.channel_m.component_m);
         for (const auto& changed : refused)
             EXPECT_THROW(spectralFlux(changed, surface), std::invalid_argument);
+        EXPECT_THROW(fluxProbeBox(surface, COLLOCATED), std::invalid_argument);
         auto beyond = surface;
         ++beyond.layer_m;
         EXPECT_THROW(spectralFlux(record, beyond), std::invalid_argument);

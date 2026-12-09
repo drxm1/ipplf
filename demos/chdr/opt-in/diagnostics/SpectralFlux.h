@@ -38,9 +38,9 @@ namespace chdr::diagnostics {
      * \f[\mathcal S=\{\mathbf i: i_d=i_S,\ (i_a,i_b)\in R\},\f]
      * with the global layer index \f$i_S\f$ (layer_m) and the inclusive rectangle \f$R\f$ of
      * global index pairs from first_m to last_m. Entry zero of both arrays is the index along
-     * \f$a\f$, entry one the index along \f$b\f$. In the staggered reading the surface \f$S\f$ is
-     * the set of the positive cell faces normal to \f$d\f$ of these cells. In the collocated
-     * reading the plane of \f$S\f$ passes through their cell centers. orientation_m is
+     * \f$a\f$, entry one the index along \f$b\f$. The surface \f$S\f$ is the set of the positive
+     * cell faces normal to \f$d\f$ of these cells, in the staggered reading. The flux functions
+     * refuse the collocated reading (fluxDetail::requireStaggered()). orientation_m is
      * \f$s=\pm1\f$: the flux along \f$s\,\mathbf e_d\f$ counts as positive.
      */
     struct FluxSurface {
@@ -85,6 +85,8 @@ namespace chdr::diagnostics {
         using Offset = Kokkos::Array<double, SpatialDim>;
         /// Missing entry of the list of surface cells.
         constexpr std::size_t MISSING = std::numeric_limits<std::size_t>::max();
+        /// Cell layers \f$i_S\f$ and \f$i_S+1\f$ along the normal that the flux reads.
+        constexpr unsigned SURFACE_LAYERS = 2;
 
         /// Tangential axes \f$a\f$ and \f$b\f$ of the normal axis \f$d\f$, with
         /// \f$\mathbf e_a\times\mathbf e_b=\mathbf e_d\f$.
@@ -116,31 +118,38 @@ namespace chdr::diagnostics {
                    * std::size_t(surface.last_m[1] - surface.first_m[1] + 1);
         }
 
-        /** @brief Number of cell layers along the normal that one E-B pair of the flux needs.
+        /** @brief True for the staggered positions of one E-B pair of the flux.
          * @param electric Position offset of \f$E_a\f$ (or \f$E_b\f$) in mesh-spacing units.
          * @param magnetic Position offset of the paired \f$B_b\f$ (or \f$B_a\f$).
          * @param normal Normal axis \f$d\f$.
-         * @return Two if the tangential offsets agree and the magnetic sample lies half a cell
-         * after the electric sample along \f$+\mathbf e_d\f$: the electric samples of the layers
-         * \f$i_S\f$ and \f$i_S+1\f$ enclose it (staggered reading). One if all offsets agree
-         * (collocated reading). Zero for every other combination.
+         * @details The tangential offsets agree, and the magnetic sample lies half a cell after
+         * the electric sample along \f$+\mathbf e_d\f$. The electric samples of the layers
+         * \f$i_S\f$ and \f$i_S+1\f$ then enclose the magnetic sample.
          */
-        inline unsigned pairLayers(const Offset& electric, const Offset& magnetic,
-                                   unsigned normal) {
+        inline bool staggeredPair(const Offset& electric, const Offset& magnetic, unsigned normal) {
             for (unsigned axis : tangentialAxes(normal))
                 if (electric[axis] != magnetic[axis])
-                    return 0;
-            const double shift = magnetic[normal] - electric[normal];
-            return shift == 0.5 ? 2 : shift == 0.0 ? 1 : 0;
+                    return false;
+            return magnetic[normal] - electric[normal] == 0.5;
         }
 
-        /// Require one reading for both pairs; the offsets follow pairedChannels().
-        inline unsigned surfaceLayers(const std::array<Offset, 4>& offsets, unsigned normal) {
-            const unsigned layers = pairLayers(offsets[0], offsets[1], normal);
-            if (layers == 0 || layers != pairLayers(offsets[2], offsets[3], normal))
+        /** @brief Refuse every component position except the staggered reading.
+         * @param offsets Position offsets in the order of pairedChannels().
+         * @param normal Normal axis \f$d\f$.
+         * @details In the collocated reading no product of the E and B samples near the plane is
+         * the energy flux of the update (deduction). The centered difference \f$D_c\f$ couples a
+         * cell layer only with its two neighbours, so a summation by parts across the plane gives
+         * products of E in one layer with B in the next layer. In addition, Ampère's law with the
+         * centered curl does not hold, because the Laplacian of the update differs from
+         * \f$D_c\cdot D_c\f$ (core/solver/README.md, section "Operators"). The energy balance of
+         * a region therefore cannot close with E and B samples on its surface.
+         * @throws std::invalid_argument For the collocated reading and every other combination.
+         */
+        inline void requireStaggered(const std::array<Offset, 4>& offsets, unsigned normal) {
+            if (!staggeredPair(offsets[0], offsets[1], normal)
+                || !staggeredPair(offsets[2], offsets[3], normal))
                 throw std::invalid_argument(
-                    "Spectral flux needs the staggered or the collocated component positions");
-            return layers;
+                    "Spectral flux needs the staggered component positions");
         }
 
         /// Record position of the first channel with this quantity and component.
@@ -174,14 +183,15 @@ namespace chdr::diagnostics {
             return channels;
         }
 
-        /// Layers that the channel positions of the record require; the probe resolved them
-        /// from its LevelContract.
-        inline unsigned recordLayers(const ProbeRecord& record,
-                                     const std::array<std::size_t, 4>& channels, unsigned normal) {
+        /// Refuse a record whose channel positions are not the staggered reading; the probe
+        /// resolved them from its LevelContract.
+        inline void requireStaggeredRecord(const ProbeRecord& record,
+                                           const std::array<std::size_t, 4>& channels,
+                                           unsigned normal) {
             std::array<Offset, 4> offsets;
             for (unsigned n = 0; n < 4; ++n)
                 offsets[n] = record.channels_m[channels[n]].offset_m;
-            return surfaceLayers(offsets, normal);
+            requireStaggered(offsets, normal);
         }
 
         /// Only communicator rank zero holds the gathered values of a record.
@@ -195,14 +205,14 @@ namespace chdr::diagnostics {
 
         /// Position of a global cell index in the layer-major list of surface cells, if any.
         inline std::optional<std::size_t> surfaceSlot(const std::array<int, SpatialDim>& index,
-                                                      const FluxSurface& surface, unsigned layers) {
+                                                      const FluxSurface& surface) {
             const auto [a, b]          = tangentialAxes(surface.normal_m);
             const std::int64_t l       = std::int64_t(index[surface.normal_m]) - surface.layer_m;
             const std::int64_t ia      = std::int64_t(index[a]) - surface.first_m[0];
             const std::int64_t ib      = std::int64_t(index[b]) - surface.first_m[1];
             const std::int64_t extentA = std::int64_t(surface.last_m[0]) - surface.first_m[0] + 1;
             const std::int64_t extentB = std::int64_t(surface.last_m[1]) - surface.first_m[1] + 1;
-            if (l < 0 || l >= layers || ia < 0 || ia >= extentA || ib < 0 || ib >= extentB)
+            if (l < 0 || l >= SURFACE_LAYERS || ia < 0 || ia >= extentA || ib < 0 || ib >= extentB)
                 return std::nullopt;
             return std::size_t((l * extentA + ia) * extentB + ib);
         }
@@ -212,10 +222,10 @@ namespace chdr::diagnostics {
          * tangential cell \f$n\f$ of FluxSpectrum. The record may hold more cells, in any order.
          */
         inline std::vector<std::size_t> surfaceCells(const ProbeRecord& record,
-                                                     const FluxSurface& surface, unsigned layers) {
-            std::vector<std::size_t> cells(layers * tangentialCount(surface), MISSING);
+                                                     const FluxSurface& surface) {
+            std::vector<std::size_t> cells(SURFACE_LAYERS * tangentialCount(surface), MISSING);
             for (std::size_t cell = 0; cell < record.indices_m.size(); ++cell) {
-                const auto slot = surfaceSlot(record.indices_m[cell], surface, layers);
+                const auto slot = surfaceSlot(record.indices_m[cell], surface);
                 if (slot && cells[*slot] != MISSING)
                     throw std::invalid_argument("Probe record lists a cell twice");
                 if (slot)
@@ -227,14 +237,13 @@ namespace chdr::diagnostics {
         }
 
         /** @brief Record positions of the channels and cells, and the factor \f$2sh_ah_b\f$.
-         * @details channels_m follows pairedChannels(), cells_m follows surfaceCells(),
-         * cellCount_m is \f$\lvert R\rvert\f$ and layers_m is one or two.
+         * @details channels_m follows pairedChannels(), cells_m follows surfaceCells(), and
+         * cellCount_m is \f$\lvert R\rvert\f$.
          */
         struct Plan {
             std::array<std::size_t, 4> channels_m;
             std::vector<std::size_t> cells_m;
             std::size_t cellCount_m;
-            unsigned layers_m;
             double factor_m;
         };
 
@@ -242,13 +251,12 @@ namespace chdr::diagnostics {
         inline Plan makePlan(const ProbeRecord& record, const FluxSurface& surface) {
             validate(surface);
             requireValues(record);
-            const auto channels   = pairedRecordChannels(record, surface.normal_m);
-            const unsigned layers = recordLayers(record, channels, surface.normal_m);
-            const auto [a, b]     = tangentialAxes(surface.normal_m);
+            const auto channels = pairedRecordChannels(record, surface.normal_m);
+            requireStaggeredRecord(record, channels, surface.normal_m);
+            const auto [a, b] = tangentialAxes(surface.normal_m);
             const double factor =
                 2.0 * surface.orientation_m * record.spacing_m[a] * record.spacing_m[b];
-            return {channels, surfaceCells(record, surface, layers), tangentialCount(surface),
-                    layers, factor};
+            return {channels, surfaceCells(record, surface), tangentialCount(surface), factor};
         }
 
         /// \f$\mathrm{Re}(u\,v^*)\f$, evaluated without a complex product.
@@ -257,18 +265,15 @@ namespace chdr::diagnostics {
         }
 
         /** @brief Electric amplitude of one pair at the magnetic sample of tangential cell n.
-         * @details In the staggered reading this is the mean
+         * @details This is the mean
          * \f$\frac{1}{2}(F_{\mathbf r-\mathbf e_d/2}+F_{\mathbf r+\mathbf e_d/2})\f$ over the
-         * layers \f$i_S\f$ and \f$i_S+1\f$. In the collocated reading it is the amplitude of the
-         * layer \f$i_S\f$.
+         * layers \f$i_S\f$ and \f$i_S+1\f$.
          */
         inline std::complex<double> pairedElectric(const ProbeRecord& record, const Plan& plan,
                                                    unsigned pair, std::size_t cell,
                                                    std::size_t frequency) {
             const auto channel = plan.channels_m[2 * pair];
             const auto lower   = record.value(plan.cells_m[cell], channel, frequency);
-            if (plan.layers_m == 1)
-                return lower;
             const auto upper =
                 record.value(plan.cells_m[plan.cellCount_m + cell], channel, frequency);
             return 0.5 * (lower + upper);
@@ -341,18 +346,17 @@ namespace chdr::diagnostics {
     /** @brief Probe box that the flux through a surface requires under a LevelContract.
      * @param surface Normal axis, orientation, layer \f$i_S\f$ and rectangle \f$R\f$.
      * @param contract LevelContract of the solver whose fields the probe will read.
-     * @return The layers \f$i_S\f$ and \f$i_S+1\f$ over \f$R\f$ in the staggered reading, the
-     * layer \f$i_S\f$ alone in the collocated reading.
-     * @details The reading follows from the position offsets of the four tangential channels,
+     * @return The layers \f$i_S\f$ and \f$i_S+1\f$ over \f$R\f$.
+     * @details The contract must give the staggered positions of the four tangential channels,
      * with the rule of spectralFlux(). The FourierProbe constructor checks the box against the
      * global index range \f$[g_0,g_1]\f$ of each axis with two rules. First, the box must lie
-     * inside the range, also on a periodic axis, so in the staggered reading \f$i_S\f$ cannot be
-     * the last layer of an axis. Second, on an axis that is not periodic, a box with an E, B or
-     * raw-B channel must not start at \f$g_0\f$ and must not end at \f$g_1\f$. For the channels
-     * of fluxProbeChannels() this requires \f$g_0<i_S\f$ and \f$i_S+1<g_1\f$ (staggered) or
-     * \f$g_0<i_S<g_1\f$ (collocated) on a non-periodic normal axis, and \f$R\f$ strictly
-     * inside \f$[g_0,g_1]\f$ on a non-periodic tangential axis.
-     * @throws std::invalid_argument For an invalid surface or for other component positions.
+     * inside the range, also on a periodic axis, so \f$i_S\f$ cannot be the last layer of an
+     * axis. Second, on an axis that is not periodic, a box with an E, B or raw-B channel must
+     * not start at \f$g_0\f$ and must not end at \f$g_1\f$. For the channels of
+     * fluxProbeChannels() this requires \f$g_0<i_S\f$ and \f$i_S+1<g_1\f$ on a non-periodic
+     * normal axis, and \f$R\f$ strictly inside \f$[g_0,g_1]\f$ on a non-periodic tangential axis.
+     * @throws std::invalid_argument For an invalid surface or for a contract with other
+     * component positions, for example the collocated reading.
      */
     inline ProbeBox fluxProbeBox(const FluxSurface& surface, const LevelContract& contract) {
         fluxDetail::validate(surface);
@@ -360,11 +364,11 @@ namespace chdr::diagnostics {
         std::array<fluxDetail::Offset, 4> offsets;
         for (unsigned n = 0; n < 4; ++n)
             offsets[n] = contract.positionOffset(channels[n].quantity_m, channels[n].component_m);
-        const unsigned layers = fluxDetail::surfaceLayers(offsets, surface.normal_m);
-        const auto [a, b]     = fluxDetail::tangentialAxes(surface.normal_m);
+        fluxDetail::requireStaggered(offsets, surface.normal_m);
+        const auto [a, b] = fluxDetail::tangentialAxes(surface.normal_m);
         ProbeBox box{};
         box.first_m[surface.normal_m] = surface.layer_m;
-        box.last_m[surface.normal_m]  = surface.layer_m + int(layers) - 1;
+        box.last_m[surface.normal_m]  = surface.layer_m + int(fluxDetail::SURFACE_LAYERS) - 1;
         box.first_m[a]                = surface.first_m[0];
         box.last_m[a]                 = surface.last_m[0];
         box.first_m[b]                = surface.first_m[1];
@@ -441,17 +445,18 @@ namespace chdr::diagnostics {
      * The two-point mean of \f$E\f$ along the normal is such a local interpolation (deduction).
      *
      * The time and position of each factor come from the record. The four channels must have one
-     * half-step label, which excludes R1. If the paired components have equal tangential offsets
-     * and the magnetic offset along \f$d\f$ exceeds the electric one by one half, the function
-     * forms the mean over the layers \f$i_S\f$ and \f$i_S+1\f$ (staggered reading). If the offsets
-     * along \f$d\f$ are equal as well, it drops the mean and reads the layer \f$i_S\f$ alone
-     * (collocated reading). The mean is linear, so it acts on the transformed amplitudes and not
-     * on the time samples (deduction). Each sum is compensated [ogita2005AccurateSumDot,
-     * Algorithms 3.1 and 4.1] and runs over the cells of \f$R\f$ in the order of FluxSpectrum. The
-     * result therefore does not depend on the order of cells and channels in the record.
+     * half-step label, which excludes R1. The paired components must have equal tangential
+     * offsets, and the magnetic offset along \f$d\f$ must exceed the electric one by one half
+     * (staggered reading). The function then forms the mean over the layers \f$i_S\f$ and
+     * \f$i_S+1\f$. It refuses the collocated reading, for which the pairing above is not the
+     * energy flux of the update (fluxDetail::requireStaggered()). The mean is linear, so it acts
+     * on the transformed amplitudes and not on the time samples (deduction). Each sum is
+     * compensated [ogita2005AccurateSumDot, Algorithms 3.1 and 4.1] and runs over the cells of
+     * \f$R\f$ in the order of FluxSpectrum. The result therefore does not depend on the order of
+     * cells and channels in the record.
      * @throws std::invalid_argument For an invalid surface, a record without complete values, a
-     * missing tangential channel, half-step labels that differ, other component positions, or a
-     * required cell that is missing or listed twice.
+     * missing tangential channel, half-step labels that differ, component positions other than
+     * the staggered reading, or a required cell that is missing or listed twice.
      */
     inline FluxSpectrum spectralFlux(const ProbeRecord& record, const FluxSurface& surface,
                                      bool withSummands = false) {
