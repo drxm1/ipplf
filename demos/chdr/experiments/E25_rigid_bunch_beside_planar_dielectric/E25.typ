@@ -214,11 +214,15 @@ A rigid Gaussian bunch moves through the vacuum on a straight track, parallel to
 The bunch radiates into the dielectric. This is Cherenkov diffraction radiation.
 The reference is the half-space calculation of `1d/chdr_1d.py` (`1d/README.md`):
 one electron on a straight track at the distance $a$ from the planar interface of a lossless dielectric half-space.
-E25 compares the solver with this reference in four things.
-+ *Energy.* The energy that crosses the dielectric interface per trajectory length and per frequency, and the work that the field does on the bunch.
-+ *Field.* The complex field at a point and along $x$ through the dielectric interface, and the amplitude of each transmitted plane wave, separated into its TE and TM parts.
+E25 compares the solver with this reference in five things.
++ *Spectrum.* The energy that crosses the dielectric interface per trajectory length and per frequency, and the work that the field does on the bunch.
++ *Field.* The complex field, with its phase, at a point and along $x$ through the dielectric interface.
++ *Gap.* How the energy changes with the gap $a$.
++ *Polarization.* The amplitude of each transmitted plane wave, separated into its TE and TM parts.
 + *Angle.* The angle between the wave vector of the transmitted waves and the track.
-+ *Mesh.* How these errors change over four mesh levels and four gaps $a$, and where the mesh fails.
+The project setup document names the radiation, its dependence on the gap, the spectrum, the polarization and the internal Cherenkov angle as the tests of a flat slab (section 2).
+The implementation plan adds the complex field with its phase, and a control of the radiation in the vacuum ("Moving electron and planar ChDR").
+For each of the five, E25 shows how the error changes over four mesh levels and where the mesh fails.
 
 The comparison uses the frequencies $f_1$ to $f_4$, which are 8, 16, 24 and 32 GHz to within 0.1 %.
 A control run without the dielectric shows the radiation that the mesh makes by itself.
@@ -567,6 +571,8 @@ They belong to the part of the field with small $abs(k_y)$, which also causes th
 They change the transform only slowly from gate to gate, so $Delta_g$ is smaller than the part of the transform that they cause.
 
 == Experiment E25 measurements <E25-measurements>
+E25.meas01 and E25.meas04 to E25.meas07 measure the five things of the introduction.
+E25.meas02, E25.meas03 and E25.meas08 measure what limits them: the radiation of the bunch on the mesh, the energy that the box misses, the consistency of flux and work, and the constraints.
 The component $d$ of the field $F$ of the cell $bold(i)$ is $F_(d,bold(i)+bold(delta)_d^F)$, at its own place in the cell (@sec-spatial-placement), with $bold(delta)_d^H = bold(delta)_d^B$.
 A gated sample is $hat(F)_(d,bold(i)+bold(delta)_d^F)(nu_m)$ of @E25-gated-transform, and its amplitude of one passage is $tilde(F)_(d,bold(i)+bold(delta)_d^F)(f_m)$ of @E25-passage.
 A reference value is always evaluated at the place of the sample that it is compared with.
@@ -578,6 +584,7 @@ The surface $S_"D"$ is the set of the positive $x$-faces of the cells with $-h_x
 $Y_"side" = #box-sizes.standard.side$ mm, and $Y_"side" = #box-sizes.large.side$ mm in the large box.
 These faces lie on the dielectric interface.
 `SpectralFlux` (`opt-in/diagnostics/SpectralFlux.h`) forms the spectral flux $Phi_"D" (nu_m)$ through $S_"D"$ with the orientation $-vb(e)_x$, into the dielectric.
+At the ends $y = plus.minus Y_"side"$ the program applies the factors of E25.meas02.
 It pairs the gated $vb(E)$ and the gated averaged $vb(B)$ as the energy balance of the scheme pairs them.
 The energy per trajectory length and per frequency of one passage is
 $
@@ -602,8 +609,10 @@ with the mean $chevron.l dot chevron.r$ along the normal of `SpectralFlux`.
 These products get the factor $1\/2$, so that the four fluxes are the exact boundary terms of the energy of the region.
 This is the trapezoid rule that the summation by parts over the region gives (deduction).
 `SpectralFlux` returns the summands of each cell, and the program applies the factors to them.
-The samples of $chevron.l hat(E)_x chevron.r hat(B)_z^*$ on $x = 0$ belong to the layer of cells below the interface, so the program reads this product there as well.
-On $S_"D"$ and $S_"U"$ the factors change nothing, because $E_y B_z$ is even in $y$.
+A product of a cell lies on the positive face of the cell along the direction of its component of $vb(E)$.
+The samples of $chevron.l hat(E)_x chevron.r hat(B)_z^*$ on $x = 0$ therefore belong to the layer of cells $-h_x < x < 0$, and those of $chevron.l hat(E)_y chevron.r hat(B)_z^*$ on $y = -Y_"side"$ to the row of cells $-Y_"side" - h_y < y < -Y_"side"$.
+The program adds this layer to $S_plus.minus$ and this row to $S_"D"$ and $S_"U"$.
+In the added cells the product on the plane gets the factor $1\/2$ and the other product the factor zero.
 In the continuum $P_"U"$ is zero:
 above the bunch the field of the bunch and the reflected wave both decay with $e^(-kappa x)$ for each $(k_y, k_z)$, so their sum carries no mean flux along $x$ (deduction from `solveMode`).
 $P_"side"$ is not zero in the continuum.
@@ -622,8 +631,18 @@ $
   overline(J)_(z,bold(i)+bold(delta)_z^J)^(n-1\/2) = 1/2 (J_(z,bold(i)+bold(delta)_z^J)^n + J_(z,bold(i)+bold(delta)_z^J)^(n-1))
 $
 be the current at the time and the place of $E_(z,bold(i)+bold(delta)_z^E)^(n-1\/2)$, because $bold(delta)_z^J = bold(delta)_z^E$.
-`FourierProbe` does not gate a current.
-The program forms $hat(overline(J))_(z,bold(i)+bold(delta)_z^J) (nu_m)$ of @E25-gated-transform on the cells of $cal(W)$, as a sum to which it adds after every solve of the gate.
+At the observation after the solve $n$ the source field holds $J^(n-1)$, the current of the time $t_(n-1)$ that this solve used.
+A channel of `FourierProbe` for `Quantity::Current` of `LevelContract` gates it on the cells of $cal(W)$ with the phase of this time:
+$
+  hat(J)_(z,bold(i)+bold(delta)_z^J) (nu_m) = h_t sum_(n = n_g)^(n_g + N - 1) op("hann")(n - n_g) thin J_(z,bold(i)+bold(delta)_z^J)^(n-1) thin e^(2 pi i nu_m (n - 1)).
+$
+The transform of @E25-gated-transform of the mean current is then
+$
+  hat(overline(J))_(z,bold(i)+bold(delta)_z^J) (nu_m) = cos(pi nu_m) thin hat(J)_(z,bold(i)+bold(delta)_z^J) (nu_m).
+$ <E25-mean-current>
+This is a deduction. The half with $J^n$ is the transform with the window moved by one step.
+The source repeats after $M$ steps, so this move does not change the transform at $nu_m$ (@E25-one-passage), and the phases $e^(plus.minus i pi nu_m)$ of the two halves add to $2 cos(pi nu_m)$.
+$hat(E)_z$ and $hat(J)_z$ then come from one transform with one window and one time origin.
 The energy that the field takes from the bunch is
 $
   W(nu_m) = -2 h_x h_y h_z sum_(bold(i) in cal(W)) op("Re") [hat(E)_(z,bold(i)+bold(delta)_z^E) (nu_m) thin hat(overline(J))_(z,bold(i)+bold(delta)_z^J) (nu_m)^*].
@@ -633,11 +652,13 @@ with the discrete Ampère law $epsilon (vb(E)^(n+1\/2) - vb(E)^(n-1\/2))\/h_t = 
 @E25-flux-si converts $W$ to $P_"W"$. The reference is the second value of `spectralRadiation` times $b(f_m)^2$, the work of the reflected field.
 In the continuum the field of the bunch alone does no work on it.
 
-In the steady state, with whole periods in the gate and a zero gauge residual in the region,
+In the steady state, with whole periods in the gate and a zero gauge residual in the region and in one layer of cells around it,
 $
   P_"W" = P_"D" + P_"U" + P_"side"
 $ <E25-balance>
 (deduction from the energy balance of `SpectralFlux` with the source term, summed over the region with the factors $1\/2$ of E25.meas02).
+The layer around the region is necessary because the Ampère law of a sample of $vb(E)$ on a cell face contains the difference of $G\/chi$ between the two cells beside the face, with the gauge residual $G$ of E25.meas08 (deduction from @eq-O1VS-ThAd and the scalar update).
+This layer contains the cells $-h_x < x < 0$ of the dielectric, where the start leaves $G != 0$ (@E25-start-residuals).
 The analysis reports the remainder $P_"W" - P_"D" - P_"U" - P_"side"$.
 
 *Purpose:* $P_"W"$ is the second energy of the reference.
@@ -762,7 +783,7 @@ at step 0 and after every solve $n$ that is a multiple of $M$, up to $n = #total
 After the solve $n$ these are $C_bold(i)^(n-1)$, $G_bold(i)^n$ and $Gamma_bold(i)^(n-1\/2)$, as in E24.meas01.
 The denominator of @E24-residual-metrics contains the absolute values of the summands, with their factors $epsilon_d$ and $chi$.
 
-*Purpose:* the measurements of the flux assume a zero gauge residual in the region of the surface (`SpectralFlux`).
+*Purpose:* the balance @E25-balance assumes a zero gauge residual in the region and in one layer of cells around it (E25.meas03).
 The start does not satisfy the identities of the dielectric (@E25-start), and the Mur update does not keep them.
 The residuals show how large the violation is during the gates.
 
@@ -921,14 +942,16 @@ It reads the sample places from the files of the run, so that every reference va
 - `reconstructFields` times $b(f_m)$ at the places of the probe, the profile along $x$ and the profiles along $y$, in the formats of `probe.csv`, `profile_x.csv` and `profiles_y.bin`.
 - `reconstructFields` times $b(f_m)$ at 400 equally spaced values of $x$ between the two ends of the profile along $x$, at the $y$ and $z$ of the samples of each component, for the reference curves of the field.
 - `solveMode` at the wavenumbers $k_y$ of E25.meas06.
+- `spectralRadiation` times $b(f_m)^2$ at the four frequencies $f_m$ for the gaps from 2 to 8 mm in steps of 0.25 mm, for the reference curves of the gap.
 
 == Experiment E25 analysis <E25-analysis>
 The observed order between two successive levels $p < p'$ is $ln(op("err")(p)\/op("err")(p'))\/ln(p'\/p)$, with the error $op("err")(p)$ of the level $p$.
 It is not defined if one of the two errors is zero, and the tables then say so.
 - *Energy (E25.meas01 to E25.meas03).* $P_"D"$ and $P_"W"$ of each level as markers at the four $f_m$, over the reference curve from 1 to 40 GHz, on logarithmic axes as the middle panel of `spectra.png` of `chdr_1d.py`, for each gap. A table with the relative errors and the observed orders of $P_"D"$ and $P_"W"$.
   $P_"U"$, $P_"side"$ and $P_"D"$ of E25-C relative to $P_"D"$ of E25. The remainder of @E25-balance relative to $P_"W"$.
-- *Gaps.* $P_"D" (a)\/P_"D" (2 "mm")$ against the reference ratio, for each level and frequency.
-- *Field (E25.meas04 and E25.meas05).* The errors of the probe for each level and frequency. The real and imaginary parts of $tilde(E)_x$, $tilde(E)_z$ and $Z_0 tilde(H)_y$ on the profile along $x$, as markers for each level, over the reference curve, with the dielectric shaded as in `field_profile.png` of `chdr_1d.py`, for each frequency and the gaps 3 and 8 mm.
+  The analysis does not subtract $P_"D"$ of E25-C from $P_"D"$ of E25, because the energy of the difference of two fields contains their cross term.
+- *Gaps.* $P_"D"$ against $a$ for each frequency, as markers for each level over the reference curve from 2 to 8 mm, on a logarithmic axis. $P_"D" (a)\/P_"D" (2 "mm")$ against the reference ratio, for each level and frequency.
+- *Field (E25.meas04 and E25.meas05).* The errors of the probe for each level and frequency, and for each component $X$ the error $op("err")^"amp" (X) = abs(X\/X^"ref") - 1$ of the amplitude and the error $op("err")^"ph" (X) = arg(X\/X^"ref")$ of the phase, as $e_F^"amp"$ and $e_F^"ph"$ of @E24-plane-errors. The real and imaginary parts of $tilde(E)_x$, $tilde(E)_z$ and $Z_0 tilde(H)_y$ on the profile along $x$, as markers for each level, over the reference curve, with the dielectric shaded as in `field_profile.png` of `chdr_1d.py`, for each frequency and the gaps 3 and 8 mm.
 - *Wave fronts (E25.meas05).* @E25-profile-plane over $x$ and one period along $z$, for each frequency and the gaps 3 and 8 mm, on $p = 4$ and $p = 8$, beside the same image of the reference.
 - *Cross section (E25.meas06).* The norm of the four amplitudes of the cell $bold(i) = (i_q, j, k_0)$ of the profile $q$ along $y$,
   $
@@ -944,11 +967,31 @@ It is not defined if one of the two errors is zero, and the tables then say so.
 - *Residuals (E25.meas08).* $r_max$ and $r_2$ of $G$ and $Gamma$ against the time in passes, for each level. The largest values during the gates.
 - *Steadiness.* The largest $Delta_g$ of each quantity in each run.
 
+== Experiment E25 focus of the report <E25-report-focus>
+The report answers the question of the introduction with four figures and two tables.
+It uses the gap $a = 3$ mm and the frequency $f_2$ where a figure does not need all gaps or all frequencies.
+$f_2$ is near the 16 GHz of the coherent radiation in the project setup document (section 2.2) and of `field_profile.png` of `chdr_1d.py`.
+The order follows `1d/README.md`, "Validation and comparison with the 3D solver": the complex field before the energy.
++ *Radiation.* The wave fronts of @E25-profile-plane on $p = 8$ beside those of the reference, with a line at the Cherenkov angle $theta_"c"$.
++ *Field.* The profile along $x$ as in `field_profile.png`, with the markers of all levels. The real and the imaginary part show the amplitude and the phase.
++ *Spectrum.* $P_"D"$ over the reference curve as in the middle panel of `spectra.png`, one panel for each gap. This is the main result.
++ *Gap, polarization and angle.* One figure with three panels: $P_"D"$ against $a$, $T_"TE"$ and $T_"TM"$ against $k_y$, and $theta - theta^"ref"$ against $p$.
++ *Errors.* One table with a row for each compared quantity: $P_"D"$, $P_"W"$, $tilde(vb(E))$ and $tilde(vb(H))$ of the probe, the profile along $x$, $T_"TE"$, $T_"TM"$, $theta$ at $k_y = 0$ and $P_"D" (8 "mm")\/P_"D" (2 "mm")$.
+  Its columns are the error on $p = 8$ and the observed order between $p = 6$ and $p = 8$, for each $f_m$.
+  For the profile along $x$ and for $T_"TE"$ and $T_"TM"$ the table gives the largest error over $x$ or $k_y$.
++ *Limits.* One table of what limits these errors: $P_"D"$ of E25-C, $P_"U"$ and $P_"side"$ relative to $P_"D"$, the changes in E25-L and E25-W, the remainder of @E25-balance, the largest $r_max$ of $G$ and $Gamma$ during the gates, and the largest $Delta_g$.
+
+The figures mark the values at the frequencies with radiation of the bunch on the mesh (last column of @E25-levels) with open markers. There the mesh makes an error also without the dielectric.
+The text says for each figure and table whether the error falls at second order, at which level and frequency it stops falling, and which entry of the table of the limits explains this.
+It does not repeat the numbers of the tables.
+All other results of @E25-analysis go to an appendix: the other gaps and frequencies, the cross sections, the residuals against the time and the videos.
+
 == What E25 does not test <E25-not-tested>
 - The interface between the bunch and the dielectric is planar and infinite along $z$. E25 has no finite radiator, no edge and no corner of a dielectric.
 - The bunch is a rigid smooth density. Particles, their deposition and their motion in the field are not tested.
 - The bunch passes the dielectric for ever. No bunch enters or leaves the box.
 - The dielectric starts at $t = 0$ in the field of the bunch. E25 does not test a start that satisfies the identities of the dielectric.
+- E25 refines the time step together with the cells, at the same $h_t\/h_"max"$ near #safety-factor (@E25-levels). It does not separate the error of the time step from the error of the cells.
 - E25 has one kinetic energy, one bunch length, one permittivity without loss that does not depend on the frequency, the Standard stencil and a track parallel to a mesh axis.
 - A share of #rounded(dielectric-share(2, sigma-perp) * 1e5, digits: 1) $times 10^(-5)$ of the charge lies in the dielectric at $a = 2$ mm, and the reference does not include it.
 - The box does not resolve the waves with $abs(k_y) < pi\/(#box-sizes.standard.half-y "mm")$. Their share of the energy is part of the error of the box.
