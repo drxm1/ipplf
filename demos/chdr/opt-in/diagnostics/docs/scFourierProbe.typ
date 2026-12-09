@@ -11,11 +11,19 @@
   === What is accumulated
 
   A channel is a quantity and one of its Cartesian components, for example $E_y$.
+  The quantities are the electric field $vb(E)$, the magnetic field $vb(B)$ of the output, the raw magnetic field, the scalar potential $phi$, the vector potential $vb(A)$ and the current density $vb(J)$.
   After $n$ completed solves the probe reads one sample of each channel at each cell $bold(i)$ of its box.
   `LevelContract` gives the location of this sample (@sec-spatial-placement) and its time level (@sec-time-placement).
   We write the time level as $n + m_F\/2$ with an integer $m_F$ that belongs to the channel.
   The sample is then $F_(c, bold(r))^(n + m_F\/2)$, at the location $bold(r)$ and at the time $t_(n + m_F\/2)$.
   In R2 the electric field and the magnetic field that is averaged over both slots have $m_F = -1$, and the raw magnetic field has $m_F = 0$.
+
+  The probe reads the current density from the source field.
+  After $n$ completed solves the program writes $vb(J)^n$ as the source for the next solve (@sec-time-placement), but only after the observation.
+  At the observation the source field therefore still holds $vb(J)^(n-1)$, the source of the last solve, and the current density has $m_F = -2$.
+  `LevelContract::sourceIndexAtObservation` gives this index $n - 1$.
+  The probe does not average $vb(J)^n$ and $vb(J)^(n-1)$.
+  After $n = 0$ completed solves no source is written yet, so a gate with a channel of $vb(J)$ must start at $n_0 >= 1$.
 
   The gate is the range $n_0 <= n < n_0 + N$ of completed solves.
   For a frequency $nu$ in cycles per step with $0 < nu < 1\/2$ the probe accumulates
@@ -43,6 +51,7 @@
 
   The probe has three limits.
   The box must lie inside the global index range, also on a periodic axis.
-  On an axis that is not periodic, a box with a channel of $vb(E)$ or $vb(B)$ must not contain the outermost cell layer.
+  On an axis that is not periodic, a box with a channel of $vb(E)$, $vb(B)$, the raw magnetic field or $vb(J)$ must not contain the outermost cell layer.
+  The update of this layer reads no source.
   For $P$ cells, $C$ channels and $F$ frequencies the record holds $2 P C F$ numbers, and this count must not exceed $2^31 - 1$.
 ]

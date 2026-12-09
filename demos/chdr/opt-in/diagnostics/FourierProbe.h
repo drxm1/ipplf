@@ -100,6 +100,13 @@ namespace chdr::diagnostics {
      * Eq. (4.6), with its normalization converted to forward factor one].
      * LevelContract supplies the integer half-step offset \f$m_c\f$:
      * \f$f_c[k]\f$ represents the channel at \f$(k+m_c/2)\Delta t\f$.
+     * A current channel reads the source field. After \f$k\f$ solves the caller writes the
+     * source for the next solve only after the observation, so at the observation this field
+     * holds the source index LevelContract::sourceIndexAtObservation(k). The contract label
+     * of the current is relative to that index, and \f$m_c\f$ therefore adds twice the
+     * difference of the two indices. With the current label zero of LevelContract, the sample
+     * after \f$k\f$ solves is \f$J^{k-1}\f$, with \f$m_c=-2\f$ and the phase
+     * \f$e^{2\pi i\nu(k-1)}\f$.
      * Here \f$\nu\f$ is cycles per step and \f$\omega=2\pi\nu/\Delta t\f$.
      * The kernel has positive time phase. The factor \f$\Delta t\f$ is the
      * rectangle-rule integration weight; no division by the sample/window count
@@ -132,7 +139,8 @@ namespace chdr::diagnostics {
          * @param levels Time labels and component positions of the supplied data.
          * @param dt Finite positive sample interval, fixed throughout the gate.
          * @param box Inclusive global-index sampling box.
-         * @param channels Named quantities and components to transform.
+         * @param channels Named quantities and components to transform. Quantity::Current
+         * reads the source field and needs a gate that starts after step zero.
          * @param frequencies Frequencies in cycles per step, strictly between zero and one half.
          * @param firstStep First completed-solve index included in the gate.
          * @param samples Number of consecutive samples in the gate.
@@ -185,7 +193,7 @@ namespace chdr::diagnostics {
         }
         const ProbeRecord& metadata() const { return record_m; }
 
-        /** @brief Sample E/B, separately supplied raw B and the current potential slot.
+        /** @brief Sample E/B, separately supplied raw B, the current potential slot and the source.
          * @details Calls outside the gate are harmless. Inside it, duplicate or skipped
          * steps are rejected so the recorded window sums still describe the data.
          * Phases are shared across cells; the device kernel reads only owned indices.
@@ -196,18 +204,24 @@ namespace chdr::diagnostics {
          * @param currentA Current A_n potential slot at this completed-solve count:
          * scalar potential in component zero and Cartesian vector potential in components
          * 1 through SpatialDim. Channel times/positions come from the bound LevelContract.
+         * @param source Source field that the last solve read: charge density in component
+         * zero and Cartesian current density in components 1 through SpatialDim.
          * @pre At count zero, reconstruct initial E/B after loading histories.
+         * @pre The source field still holds the source index
+         * LevelContract::sourceIndexAtObservation(step): the caller writes the next source
+         * after this call, not before it.
          * Prefer SolverFourierProbe for evolving solver fields: it supplies these arguments.
          */
         void sample(std::int64_t step, const EMFieldsType& electric, const EMFieldsType& magnetic,
-                    const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA) {
+                    const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA,
+                    const AJFourFieldsType& source) {
             if (step < record_m.firstStep_m || step >= record_m.firstStep_m + record_m.samples_m)
                 return;
             if (step != record_m.firstStep_m + samplesSeen_m)
                 throw std::logic_error("Probe samples must cover its gate exactly once in order");
             const double scale = record_m.dt_m * weight(samplesSeen_m++);
             preparePhases(step, scale);
-            accumulate(electric, magnetic, rawMagnetic, currentA);
+            accumulate(electric, magnetic, rawMagnetic, currentA, source);
         }
 
         /** @brief Collect completed transforms and ownership counts on communicator rank zero.
@@ -294,15 +308,53 @@ namespace chdr::diagnostics {
             if (channels.empty())
                 throw std::invalid_argument("Probe needs channels");
             for (const auto channel : channels) {
-                if ((channel.quantity_m == Quantity::Phi && channel.component_m != 0)
-                    || channel.component_m > 2 || channel.quantity_m == Quantity::Charge
-                    || channel.quantity_m == Quantity::Current)
-                    throw std::invalid_argument("Unsupported probe channel or component");
+                validateChannel(channel);
                 record_m.channels_m.push_back(
-                    {channel,
-                     record_m.levels_m.halfStepLabel(channel.quantity_m, record_m.phiIsZero_m),
+                    {channel, channelLabel(channel.quantity_m),
                      record_m.levels_m.positionOffset(channel.quantity_m, channel.component_m)});
             }
+        }
+
+        /** @brief Refuse a quantity or component that the probe cannot read.
+         * @details The charge density is not read. A current channel needs a written source
+         * at every sample, and at the observation of step zero no solve has read one
+         * (LevelContract::sourceIndexAtObservation gives the index -1).
+         */
+        void validateChannel(ProbeChannel channel) const {
+            if ((channel.quantity_m == Quantity::Phi && channel.component_m != 0)
+                || channel.component_m > 2 || channel.quantity_m == Quantity::Charge)
+                throw std::invalid_argument("Unsupported probe channel or component");
+            if (channel.quantity_m == Quantity::Current
+                && LevelContract::sourceIndexAtObservation(record_m.firstStep_m) < 0)
+                throw std::invalid_argument(
+                    "A current channel needs a gate after step zero, where no source is written");
+        }
+
+        /** @brief Half-step label of a channel, relative to the completed-solve count.
+         * @details The contract label of an output is relative to the completed-solve count
+         * \f$k\f$. The contract label of the current is relative to its source index, which is
+         * LevelContract::sourceIndexAtObservation(k) at the observation. The label of the
+         * current channel therefore adds twice the difference of the two indices. The
+         * difference does not depend on \f$k\f$, so the first step of the gate gives it.
+         */
+        HalfStepOffset channelLabel(Quantity quantity) const {
+            const auto label = record_m.levels_m.halfStepLabel(quantity, record_m.phiIsZero_m);
+            if (quantity != Quantity::Current)
+                return label;
+            const auto first = record_m.firstStep_m;
+            const auto lag   = LevelContract::sourceIndexAtObservation(first) - first;
+            return HalfStepOffset{label.count() + int(2 * lag)};
+        }
+
+        /** @brief Quantities that a box on the outermost layer of a nonperiodic axis refuses.
+         * @details This layer supports the reconstruction of E and B, but its samples are no
+         * interior field samples for a radiation measurement. Its update reads no source
+         * (core/solver/README.md), so a current sample there is no source of the last solve.
+         * Potential channels remain valid there for checks of the boundary operator.
+         */
+        static bool excludedFromOuterLayer(Quantity quantity) {
+            return quantity == Quantity::Electric || quantity == Quantity::Magnetic
+                   || quantity == Quantity::RawMagnetic || quantity == Quantity::Current;
         }
 
         /** @brief Reject out-of-domain boxes and bound the record size by MPI's int count.
@@ -317,18 +369,13 @@ namespace chdr::diagnostics {
                 if (box_m.first_m[d] < domain[d].first() || box_m.last_m[d] > domain[d].last()
                     || box_m.last_m[d] < box_m.first_m[d])
                     throw std::invalid_argument("Probe box lies outside the global domain");
-                // The closed outer layer supports reconstruction, but is not an
-                // interior field sample for a radiation measurement. Potential
-                // channels remain valid there for boundary-operator checks.
                 if (!geometry.getLayout().isPeriodic(d)
                     && (box_m.first_m[d] == domain[d].first()
                         || box_m.last_m[d] == domain[d].last())) {
                     for (const auto& channel : record_m.channels_m)
-                        if (channel.channel_m.quantity_m == Quantity::Electric
-                            || channel.channel_m.quantity_m == Quantity::Magnetic
-                            || channel.channel_m.quantity_m == Quantity::RawMagnetic)
+                        if (excludedFromOuterLayer(channel.channel_m.quantity_m))
                             throw std::invalid_argument(
-                                "Field probes must exclude the outermost open layer");
+                                "Field and current probes must exclude the outermost open layer");
                 }
                 const auto extent = std::size_t(box_m.last_m[d] - box_m.first_m[d] + 1);
                 if (extent > std::size_t(std::numeric_limits<int>::max()) / width / count)
@@ -466,6 +513,7 @@ namespace chdr::diagnostics {
          * @param magneticView Reconstructed B components, including convention-specific averaging.
          * @param rawMagneticView Unaveraged curl of the current vector potential.
          * @param currentAView Current four-component potential slot, ordered scalar then vector.
+         * @param sourceView Source that the last solve read, ordered charge then current.
          * @details No interpolation is performed; LevelContract supplies each channel's
          * physical position and time, and sample checks the completed-solve index.
          */
@@ -473,7 +521,8 @@ namespace chdr::diagnostics {
                                                         VectorFieldView electricView,
                                                         VectorFieldView magneticView,
                                                         VectorFieldView rawMagneticView,
-                                                        FourPotentialView currentAView) {
+                                                        FourPotentialView currentAView,
+                                                        FourPotentialView sourceView) {
             const unsigned component = channel.component_m;
             switch (channel.quantity_m) {
                 case Quantity::Electric:
@@ -486,6 +535,8 @@ namespace chdr::diagnostics {
                     return currentAView(i, j, k)[0];
                 case Quantity::VectorPotential:
                     return currentAView(i, j, k)[component + 1];
+                case Quantity::Current:
+                    return sourceView(i, j, k)[component + 1];
                 default:
                     return 0.0;
             }
@@ -497,27 +548,30 @@ namespace chdr::diagnostics {
          * @param magnetic Reconstructed B at the bound convention's output time.
          * @param rawMagnetic Separately reconstructed unaveraged B at the current A time.
          * @param currentA Current A_n slot: scalar potential then Cartesian vector potential.
+         * @param source Source that the last solve read: charge then Cartesian current density.
          * @details Frequency and real/imaginary accumulation order stay fixed.
          * CUDA extended host/device lambdas require a public enclosing member;
          * this access follows the same restriction documented by IPPL's FFT wrappers.
          * Call sample() for the public sampling protocol, including gate/phase preparation.
          */
         void accumulate(const EMFieldsType& electric, const EMFieldsType& magnetic,
-                        const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA) {
+                        const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA,
+                        const AJFourFieldsType& source) {
             const VectorFieldView e = electric.getView(), b = magnetic.getView(),
                                   raw = rawMagnetic.getView();
-            const FourPotentialView a = currentA.getView();
-            const auto cells          = cells_m;
-            const auto channels       = channels_m;
-            const auto sums           = sums_m;
-            const auto factors        = factors_m;
+            const FourPotentialView a = currentA.getView(), s = source.getView();
+            const auto cells        = cells_m;
+            const auto channels     = channels_m;
+            const auto sums         = sums_m;
+            const auto factors      = factors_m;
             const auto channelCount = channels.extent(0), frequencyCount = factors.extent(1);
             Kokkos::parallel_for(
                 "Fourier probe sample", cells.extent(0) * channelCount,
                 KOKKOS_LAMBDA(const std::size_t item) {
                     const auto cell = item / channelCount, channel = item % channelCount;
-                    const double value = readSample(channels(channel), cells(cell, 1),
-                                                    cells(cell, 2), cells(cell, 3), e, b, raw, a);
+                    const double value =
+                        readSample(channels(channel), cells(cell, 1), cells(cell, 2),
+                                   cells(cell, 3), e, b, raw, a, s);
                     for (std::size_t f = 0; f < frequencyCount; ++f)
                         for (unsigned part = 0; part < 2; ++part)
                             sums(cell, channel, f, part) += value * factors(channel, f, part);
@@ -647,8 +701,11 @@ namespace chdr::diagnostics {
      * @details sample() reads completedSolves() directly and reconstructs initial E/B
      * when the gate includes count zero. A requested raw-B channel gets separate storage
      * and is produced by computeRawMagneticField(); the common-time output is preserved.
-     * Reloading or reinitializing histories invalidates the binding. The solver and its
-     * caller-owned mesh/layout must outlive this object. Sampling remains opt-in.
+     * A current channel reads sourceField(). Call sample() after a solve and before the
+     * source of the next solve is written, as ChDRSimulationManager does with post_step()
+     * and pre_step(). Reloading or reinitializing histories invalidates the binding. The
+     * solver and its caller-owned mesh/layout must outlive this object. Sampling remains
+     * opt-in.
      */
     template <class SolverType>
     class SolverFourierProbe {
@@ -657,6 +714,7 @@ namespace chdr::diagnostics {
          * @param solver An initialized ChdrSolver with its final time step and loaded histories.
          * @param box Inclusive global-index sampling box.
          * @param channels Quantities and Cartesian components; scalar phi uses component zero.
+         * A current channel needs a gate that starts after step zero.
          * @param frequencies Frequencies in cycles per step.
          * @param firstStep First completed-solve count in the half-open gate.
          * @param samples Number of consecutive samples.
@@ -697,7 +755,8 @@ namespace chdr::diagnostics {
             if (raw_m)
                 solver_m.computeRawMagneticField(*raw_m);
             probe_m.sample(step, solver_m.electricField(), solver_m.magneticField(),
-                           raw_m ? *raw_m : solver_m.magneticField(), solver_m.A_n);
+                           raw_m ? *raw_m : solver_m.magneticField(), solver_m.A_n,
+                           solver_m.sourceField());
         }
         const ProbeRecord& metadata() const { return probe_m.metadata(); }
         ProbeRecord gather() const { return probe_m.gather(); }

@@ -267,28 +267,40 @@ argument error does not grow with the step count (deduction). The gate end \f$k_
 \f$2^{51}-2\f$, so the half-step index is exact in binary64.
 
 **Channels.** A `ProbeChannel` names a `Quantity` and a Cartesian component: `Electric`,
-`Magnetic` (output B), `RawMagnetic`, `Phi` (component zero) or `VectorPotential`. The probe does
-not interpolate: it reads each channel at its own staggered position and records per-channel
-coordinates \f$x_d=x_{0,d}+(i_d+1/2+o_d)h_d\f$, with \f$o_d\f$ from `LevelContract::positionOffset`
-[ryu2016potentialfdtd, Appendix A, Eqs. (19)-(24)]. R1 electric output has no single time label
-for a time-dependent scalar potential, so an R1 electric channel requires the explicit
-`phiIsZero`.
+`Magnetic` (output B), `RawMagnetic`, `Phi` (component zero), `VectorPotential` or `Current`. The
+probe does not interpolate: it reads each channel at its own staggered position and records
+per-channel coordinates \f$x_d=x_{0,d}+(i_d+1/2+o_d)h_d\f$, with \f$o_d\f$ from
+`LevelContract::positionOffset` [ryu2016potentialfdtd, Appendix A, Eqs. (19)-(24)]. R1 electric
+output has no single time label for a time-dependent scalar potential, so an R1 electric channel
+requires the explicit `phiIsZero`.
+
+A `Current` channel reads the source field. After \f$k\f$ solves the program writes the source
+index \f$k\f$ for the next solve, but only after the observation. At the observation the source
+field therefore still holds the index `LevelContract::sourceIndexAtObservation(k)` \f$=k-1\f$, the
+source of the last solve. The contract label of the current is relative to the source index, and
+the probe adds twice the difference of the two indices. With the current label zero of
+`LevelContract`, the sample after \f$k\f$ solves is \f$J^{k-1}\f$ at \f$t_{k-1}\f$, with
+\f$m_c=-2\f$ and the phase \f$e^{2\pi i\nu(k-1)}\f$. The probe does not average two source
+indices.
 
 **Contract.**
 
 - The constructor throws `std::invalid_argument` for an invalid gate (nonfinite or nonpositive
   \f$\Delta t\f$, negative first step, no samples, gate end beyond \f$2^{51}-2\f$), an unknown
   window, no frequencies, a frequency outside \f$(0,1/2)\f$ or with nonfinite \f$\omega\f$, no
-  channels, a `Charge` or `Current` channel, an invalid component, an R1 electric channel without
+  channels, a `Charge` channel, a `Current` channel with a gate that contains step zero (no
+  source is written there), an invalid component, an R1 electric channel without
   `phiIsZero`, a box outside the global domain or with a last index below its first, nonfinite
-  geometry or nonpositive spacing, or an output larger than one MPI count. It also refuses E, B
-  and raw-B channels in a box that touches the outermost layer of a nonperiodic axis: that layer
-  supports the field reconstruction but is not an interior field sample. Potential channels remain
-  valid there.
-- `sample(step, electric, magnetic, rawMagnetic, currentA)` ignores steps outside the gate. Inside
-  it, call it once per step, in order, on every rank; a duplicate or skipped step throws
-  `std::logic_error`. `step` is the completed-solve count; at count zero, reconstruct the initial
-  E and B first. All fields share the constructor field's layout and halo width.
+  geometry or nonpositive spacing, or an output larger than one MPI count. It also refuses E, B,
+  raw-B and current channels in a box that touches the outermost layer of a nonperiodic axis:
+  that layer supports the field reconstruction but is not an interior field sample, and its
+  update reads no source. Potential channels remain valid there.
+- `sample(step, electric, magnetic, rawMagnetic, currentA, source)` ignores steps outside the
+  gate. Inside it, call it once per step, in order, on every rank; a duplicate or skipped step
+  throws `std::logic_error`. `step` is the completed-solve count; at count zero, reconstruct the
+  initial E and B first. `source` is the source field that the last solve read: call `sample`
+  before the program writes the source of the next solve. All fields share the constructor
+  field's layout and halo width.
 - `gather()` is collective and requires the complete gate (`std::logic_error` otherwise). All ranks
   must construct the probe with the same box, channels and frequencies. Before the values move,
   rank zero checks that the owned cells of all ranks add up to the box size. After they arrive, it
@@ -301,7 +313,9 @@ loaded; it throws `std::invalid_argument` for a gate that starts before `complet
 its parameterless `sample()` at every completed-solve count in the gate, including count zero
 before the first solve, where it calls `evaluateInitialFields()`. For a raw-B channel it allocates one
 three-component field and calls `computeRawMagneticField()` in each sample; the output B is not
-changed. After a history reload, `initialize()` or a time-step change, `sample()` throws
+changed. A current channel reads `sourceField()`, so call `sample()` after the solve and before
+the source of the next solve is written, as `ChDRSimulationManager` does with `post_step()` and
+`pre_step()`. After a history reload, `initialize()` or a time-step change, `sample()` throws
 `std::logic_error`. The solver and its mesh and layout must outlive the binding.
 
 **Cost and output.** For \f$P\f$ global box cells (\f$P_{\mathrm{local}}\f$ owned), \f$C\f$ channels
@@ -560,8 +574,8 @@ their measured maxima; `ctest -V` shows them.
 | `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp`, `InterfaceEnergy.*` | O1-VS dielectric slab, \f$\varepsilon=2.13\f$, random histories, 50 source-free steps: relative drift of \f$W_A\f$ and \f$W_\Phi\f$ at most \f$10^{-12}\f$; against a run on `MPI_COMM_SELF`, bitwise equal histories and energy parts within \f$10^{-14}\f$ of the initial total; decomposition normal and tangential to the slab |
 | `chdr.diagnostics.monitors` | `test_monitors.cpp`, `ChdrMonitors.*` | Collocated random and Nyquist data, R1, R2 and R2Prime, Standard and NonStandard: magnetic divergence and Faraday at most \f$10^{-12}\f$; a planted E error is detected; exact zeros for zero data; planted continuity values; continuity unavailable after gaps and reloads |
 | `chdr.diagnostics.monitor-records` | `test_monitor_records.cpp`, `ChdrMonitorRecords.*` | Collocated `gauss_m` at most \f$10^{-12}\f$ for each reconstruction and stencil; result unchanged after a live-source overwrite |
-| `chdr.diagnostics.probe` | `test_probe.cpp`, `FourierProbe.*` | Refusals, gate order, FMA phase against an integer reference, Hann weights and sums, collective ownership failure (two ranks only) |
-| `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp`, `MurLayer.ProbeAndMonitorRefusals` | In both readings, field probes refused on the outermost Mur layer and potentials accepted there; `Monitors` refused on a layout with a nonperiodic axis |
+| `chdr.diagnostics.probe` | `test_probe.cpp`, `FourierProbe.*` | Refusals, gate order, FMA phase against an integer reference, Hann weights and sums, collective ownership failure (two ranks only), current channel against the source written before each solve |
+| `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp`, `MurLayer.ProbeAndMonitorRefusals` | In both readings, field and current probes refused on the outermost Mur layer and potentials accepted there; `Monitors` refused on a layout with a nonperiodic axis |
 | `chdr.diagnostics.probe_wiring` | `test_probe_full.cpp`, four `FourierProbeSpectra` tests | Label-shift factor \f$e^{i\pi\nu}\f$; channel labels and coordinates for each supported reading and reconstruction; staggered plane against the closed form; `SolverFourierProbe` on an evolving mode in five solver configurations |
 | `chdr.diagnostics.probe.ranks` | `compare_probe_ranks.py`, `test_probe_full.cpp`, `FourierProbeSpectra.FrozenGatesAndNaNGhosts` | On one and two ranks: two planes (rectangle and Hann) and six points over 100000 steps with NaN in every halo, each value within \f$10^{-12}R\f$ of a long-double closed form; a wrong half-step label differs by at least \f$10^{-6}R\f$; the outputs at both rank counts agree within \f$10^{-14}R\f$ |
 | `chdr.diagnostics.spectral-flux` | `test_spectral_flux.cpp`, `SpectralFlux.*` | Hand-made records of a sampled plane wave with free complex amplitudes, three normals, both orientations, reversed cell order and the collocated reading: both terms within \f$10^{-13}\f$ of their magnitude sums; refusals; exact `subtract`. O1-VS solver, \f$\varepsilon=2.13\f$, staggered R2, lattice plane wave over two periods, three cross-sections: both terms within \f$10^{-14}\f$ of the lattice value, flux at an empty bin below \f$10^{-28}\f$ of the magnitude sums; on two ranks the layers \f$i_S\f$ and \f$i_S+1\f$ normal to x lie on different ranks |

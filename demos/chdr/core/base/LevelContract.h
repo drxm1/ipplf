@@ -264,6 +264,20 @@ namespace chdr {
                    * dt;
         }
 
+        /** @brief Source index of the charge and current in the source field at an observation.
+         * @param completed Completed-solve count k of the observation.
+         * @return The source index k - 1.
+         * @details The caller writes the source index k before the solve that changes the
+         * count from k to k + 1 (solver::writeSource), and this solve reads it
+         * (ChdrSolver::solve). Nothing writes the source field between this solve and the
+         * observation that follows it, so an observation after k solves finds the source
+         * index k - 1. halfStepLabel() of Charge and Current is relative to this index,
+         * not to k. At k = 0 no solve has run, and the index -1 names no written source.
+         */
+        static constexpr long long sourceIndexAtObservation(long long completed) {
+            return completed - 1;
+        }
+
         /** @brief Weight current A to match the time of the scalar difference in the gauge monitor.
          * @return Weight w of current A; previous A has weight 1-w.
          * @details This supplies a temporal rule for the gauge monitor; it does not

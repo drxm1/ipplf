@@ -3,7 +3,8 @@
  * does not move with the bunches, and total error) of E24.typ.
  * @details Both measurements run after a solve, in the observer of the simulation manager.
  * After the solve n the R2 fields have the time \f$t_{n-1/2}\f$, and the source field still
- * holds the source of the solve n, which is the source index n-1.
+ * holds the source of the solve n, which is the source index n-1
+ * (LevelContract::sourceIndexAtObservation).
  */
 #pragma once
 
@@ -79,34 +80,36 @@ namespace chdr::experiments::e24 {
         }
 
         std::vector<ResidualRow> evaluate(Solver& solver) {
-            const long long n = solver.completedSolves();
-            writer_m(solver, previous_m, n == 0 ? -1 : n - 2);
+            const long long n    = solver.completedSolves();
+            const long long live = LevelContract::sourceIndexAtObservation(n);
+            writer_m(solver, previous_m, n == 0 ? live : live - 1);
             std::vector<ResidualRow> rows;
             if (n >= 1)
-                rows.push_back(continuity(solver, n));
+                rows.push_back(continuity(solver, live));
             rows.push_back(
                 residualRow("gauge", solver.labelTime(Quantity::VectorPotential, n),
                             diagnostics::Monitors::gauge(solver.A_n, solver.A_nm1, solver.getDt(),
                                                          solver.levelContract().gaugeWeight(),
                                                          solver.spatialDiscretization())));
-            rows.push_back(gauss(solver, n, n == 0 ? previous_m : solver.sourceField()));
+            rows.push_back(gauss(solver, n, live, n == 0 ? previous_m : solver.sourceField()));
             return rows;
         }
 
     private:
-        /// \f$C^{n-1}\f$ of the sources of the indices n-1 (live) and n-2 (rewritten).
-        ResidualRow continuity(Solver& solver, long long n) {
+        /// \f$C^{n-1}\f$ of the live source index `live` = n-1 and the rewritten index n-2.
+        ResidualRow continuity(Solver& solver, long long live) {
             return residualRow(
-                "continuity", solver.labelTime(Quantity::Current, n - 1),
+                "continuity", solver.labelTime(Quantity::Current, live),
                 diagnostics::Monitors::continuity(solver.sourceField(), previous_m, solver.getDt(),
                                                   solver.levelContract().gaugeWeight(),
                                                   solver.spatialDiscretization()));
         }
 
-        /// \f$\Gamma^{n-1/2}\f$ with the charge of the source index n-1; refuse other times.
-        ResidualRow gauss(Solver& solver, long long n, AJFourFieldsType& charge) {
+        /// \f$\Gamma^{n-1/2}\f$ with the charge of the source index `live` = n-1; refuse other
+        /// times.
+        ResidualRow gauss(Solver& solver, long long n, long long live, AJFourFieldsType& charge) {
             const double time = solver.labelTime(Quantity::Electric, n);
-            if (solver.labelTime(Quantity::Charge, n - 1) != time)
+            if (solver.labelTime(Quantity::Charge, live) != time)
                 throw std::logic_error("E24 Gauss residual needs the charge at the field time");
             return residualRow("gauss", time,
                                diagnostics::gaussDefect(solver.electricField(), charge,
