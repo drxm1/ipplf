@@ -259,9 +259,50 @@ namespace chdr {
          * */
         double labelTime(Quantity quantity, long long completed, double dt,
                          bool phiIsZero = false) const {
-            return (static_cast<double>(completed)
-                    + 0.5 * halfStepLabel(quantity, phiIsZero).count())
-                   * dt;
+            return halfStepTime(completed, halfStepLabel(quantity, phiIsZero), dt);
+        }
+
+        /** @brief Half-step label at an observation, relative to the completed-solve count k.
+         * @details An observation runs after a solve and before the source of the next solve
+         * is written. The label of an output is halfStepLabel(). The label of Charge and
+         * Current is relative to the source index, which is sourceIndexAtObservation(k) at the
+         * observation, so this label adds twice the difference of the two indices. The
+         * difference is the same for every k, and k = 0 gives it. With the current label
+         * zero, the current after k solves is \f$J^{k-1}\f$ at \f$t_{k-1}\f$ and has the label -2.
+         */
+        HalfStepOffset observationLabel(Quantity quantity, bool phiIsZero = false) const {
+            const auto label = halfStepLabel(quantity, phiIsZero);
+            if (quantity != Quantity::Charge && quantity != Quantity::Current)
+                return label;
+            constexpr long long completed = 0;
+            const auto lag                = sourceIndexAtObservation(completed) - completed;
+            return HalfStepOffset{label.count() + static_cast<int>(2 * lag)};
+        }
+
+        /// Time of a quantity at the observation after `completed` solves (observationLabel()).
+        double observationTime(Quantity quantity, long long completed, double dt,
+                               bool phiIsZero = false) const {
+            return halfStepTime(completed, observationLabel(quantity, phiIsZero), dt);
+        }
+
+        /// \f$(k+m/2)\Delta t\f$ from the integer index, never from a floating-point clock.
+        static double halfStepTime(long long index, HalfStepOffset label, double dt) {
+            return (static_cast<double>(index) + 0.5 * label.count()) * dt;
+        }
+
+        /** @brief Source index of the charge and current in the source field at an observation.
+         * @param completed Completed-solve count k of the observation.
+         * @return The source index k - 1.
+         * @details The caller writes the source index k before the solve that changes the
+         * count from k to k + 1 (solver::writeSource), and this solve reads it
+         * (ChdrSolver::solve). Nothing writes the source field between this solve and the
+         * observation that follows it, so an observation after k solves finds the source
+         * index k - 1. halfStepLabel() of Charge and Current is relative to this index,
+         * not to k; observationLabel() gives their label relative to k. At k = 0 no solve
+         * has run, and the index -1 names no written source.
+         */
+        static constexpr long long sourceIndexAtObservation(long long completed) {
+            return completed - 1;
         }
 
         /** @brief Weight current A to match the time of the scalar difference in the gauge monitor.

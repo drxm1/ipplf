@@ -8,6 +8,7 @@
 #include "core/base/SpatialDimension.h"
 #include "core/solver/ChdrSolver.h"
 #include "core/solver/formulation/O1VSOperator.h"
+#include "opt-in/diagnostics/CompensatedSums.h"
 
 static_assert(chdr::SpatialDim == 3,
               "FieldEnergy.h requires three spatial dimensions for its Cartesian implementation");
@@ -46,26 +47,9 @@ namespace chdr::diagnostics {
         double vectorTime_m, scalarTime_m;
     };
     namespace energyDetail {
-        /** @brief Six compensated sums, each stored as its leading value and correction.
-         * @details TwoSum retains the rounding residual of each addition
-         * [ogita2005AccurateSumDot, Algorithm 3.1]. The join adds both parts;
-         * compensation reduces, but does not remove, partition-order dependence.
-         */
-        struct Sums {
-            double values_m[12]{};
-            KOKKOS_INLINE_FUNCTION void add(unsigned c, double value) {
-                const double old = values_m[2 * c], sum = old + value, back = sum - old;
-                values_m[2 * c + 1] += (old - (sum - back)) + (value - back);
-                values_m[2 * c] = sum;
-            }
-            KOKKOS_INLINE_FUNCTION void merge(const Sums& other) {
-                for (unsigned c = 0; c < 6; ++c) {
-                    add(c, other.values_m[2 * c]);
-                    add(c, other.values_m[2 * c + 1]);
-                }
-            }
-            double value(unsigned c) const { return values_m[2 * c] + values_m[2 * c + 1]; }
-        };
+        /// Slots 0 and 1 hold the vacuum and dielectric parts of \f$W_A\f$, slots 2 and 3 those
+        /// of \f$W_\Phi\f$, and slots 4 and 5 the magnitude sums of \f$W_A\f$ and \f$W_\Phi\f$.
+        using Sums = CompensatedSums<6>;
         /** @brief Accumulate the two cross-level quadratic invariants in one device pass.
          * @details With a and b the current and previous vector histories,
          *      \f$2W_A/V=\sum[\varepsilon_d((a_d-b_d)/dt)^2+(Ca)_d(Cb)_d]+g(a)g(b)/\chi\f$.
@@ -136,6 +120,7 @@ namespace chdr::diagnostics {
             int ranks;
             MPI_Comm_size(comm, &ranks);
             std::vector<Sums> gathered(ranks);
+            static_assert(sizeof(Sums) == 12 * sizeof(double), "Sums must be twelve doubles");
             MPI_Allgather(local.values_m, 12, MPI_DOUBLE, gathered.data(), 12, MPI_DOUBLE, comm);
             Sums total;
             for (const auto& rank : gathered)

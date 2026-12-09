@@ -8,16 +8,19 @@
  * MatchesBaseSolverOnTheVacuumWave evolves the +z vacuum plane wave with R1 on 8 by 8 by 64
  * cells (box \f$1/8\times1/8\times1\f$, split along z) for 128 steps. After each step, E and
  * B of ChdrSolver must equal E and B of the Standard solver exactly (maximum difference 0).
- * The other tests check the label times of LevelContract, the equality of B from
+ * The other tests check the label times of LevelContract, the observation labels of charge
+ * and current against the time placement table, the equality of B from
  * evaluateInitialFields and from evaluate_EB for R2, and the refusal of a halo width of 2,
  * of rebinding, of distinct layout owners and (two ranks only) of a split that leaves one
  * rank with one cell along x. CTest runs the suite ChdrSolverContract as
  * chdr.solver.contract.serial and chdr.solver.contract.mpi2.
  */
 #include <Kokkos_MathematicalConstants.hpp>
+#include <array>
 #include <gtest/gtest.h>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 #include "core/base/SpatialDimension.h"
 #include "core/solver/BoxSetup.h"
@@ -121,6 +124,29 @@ namespace {
         EXPECT_EQ(contract.halfStepLabel(Quantity::Electric, true).count(), -1);
         EXPECT_EQ(contract.labelTime(Quantity::Magnetic, 3, 0.125), 0.375);
         EXPECT_EQ(contract.labelTime(Quantity::Electric, 3, 0.125, true), 0.3125);
+    }
+
+    /// At the observation after n solves the source field holds the source of the last solve.
+    /// Independent entries of the time placement table: after n - 1 solves the source for the
+    /// next solve is \f$\rho^{n-1}\f$ (R1), \f$\rho^{n-1/2}\f$ (R2) or \f$\rho^{n-3/2}\f$ (R2Prime)
+    /// with \f$J^{n-1}\f$, so the observation labels of charge are -2, -1 and -3 and of current
+    /// -2. Output labels do not change. After 3 solves with \f$\Delta t=0.125\f$ the current
+    /// is at time 0.25.
+    TEST(ChdrSolverContract, ObservationLabelsOfSources) {
+        const std::array<std::pair<EBReconstructionConvention, int>, 3> charge{
+            {{EBReconstructionConvention::R1, -2},
+             {EBReconstructionConvention::R2, -1},
+             {EBReconstructionConvention::R2Prime, -3}}};
+        for (const auto& [ebReconstructionConvention, chargeLabel] : charge) {
+            const LevelContract contract{ebReconstructionConvention};
+            EXPECT_EQ(contract.observationLabel(Quantity::Charge).count(), chargeLabel);
+            EXPECT_EQ(contract.observationLabel(Quantity::Current).count(), -2);
+            EXPECT_EQ(contract.observationLabel(Quantity::Magnetic).count(),
+                      contract.halfStepLabel(Quantity::Magnetic).count());
+            EXPECT_EQ(contract.observationTime(Quantity::Current, 3, 0.125), 0.25);
+            EXPECT_EQ(contract.observationTime(Quantity::Magnetic, 3, 0.125),
+                      contract.labelTime(Quantity::Magnetic, 3, 0.125));
+        }
     }
 
     /// An E field with two ghost layers makes the constructor throw IpplException.

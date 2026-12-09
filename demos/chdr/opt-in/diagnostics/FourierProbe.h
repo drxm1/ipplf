@@ -20,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -97,8 +98,13 @@ namespace chdr::diagnostics {
      * e^{2\pi i\nu(k_0+n+m_c/2)}\f$
      * [oskooi2010meep, Sec. 5.1, Eq. (6); oskooi2013sources, Sec. 4.3,
      * Eq. (4.6), with its normalization converted to forward factor one].
-     * LevelContract supplies the integer half-step offset \f$m_c\f$:
+     * LevelContract::observationLabel supplies the integer half-step offset \f$m_c\f$:
      * \f$f_c[k]\f$ represents the channel at \f$(k+m_c/2)\Delta t\f$.
+     * A current channel reads the source field. After \f$k\f$ solves the caller writes the
+     * source for the next solve only after the observation, so at the observation this field
+     * holds the source index LevelContract::sourceIndexAtObservation(k). With the current
+     * label zero of LevelContract, the sample after \f$k\f$ solves is \f$J^{k-1}\f$, with
+     * \f$m_c=-2\f$ and the phase \f$e^{2\pi i\nu(k-1)}\f$.
      * Here \f$\nu\f$ is cycles per step and \f$\omega=2\pi\nu/\Delta t\f$.
      * The kernel has positive time phase. The factor \f$\Delta t\f$ is the
      * rectangle-rule integration weight; no division by the sample/window count
@@ -109,9 +115,10 @@ namespace chdr::diagnostics {
      * stay in that space. Only gather() copies accumulated data back to the host.
      * MPI operates on pairs of doubles, never Kokkos complex types.
      * For P global probe cells, C channels and F frequencies, each rank stores
-     * P indices and PC coordinates; gather additionally allocates 2PCF doubles
-     * per rank, with another 2PCF doubles on rank zero. Temporal accumulators
-     * contain 2P_local CF doubles. Large planes should budget this global buffer.
+     * P indices and PC coordinates. Temporal accumulators contain 2P_local CF
+     * doubles. gather() copies them to a host buffer of the same size and sends
+     * only the owned cells. Rank zero receives 2PCF doubles and places them in a
+     * record of another 2PCF doubles. No other rank allocates a global value array.
      * @pre All supplied fields share the constructor field's layout and halo width.
      * Call sample once for each step in the gate, in order, on every rank.
      */
@@ -130,7 +137,8 @@ namespace chdr::diagnostics {
          * @param levels Time labels and component positions of the supplied data.
          * @param dt Finite positive sample interval, fixed throughout the gate.
          * @param box Inclusive global-index sampling box.
-         * @param channels Named quantities and components to transform.
+         * @param channels Named quantities and components to transform. Quantity::Current
+         * reads the source field and needs a gate that starts after step zero.
          * @param frequencies Frequencies in cycles per step, strictly between zero and one half.
          * @param firstStep First completed-solve index included in the gate.
          * @param samples Number of consecutive samples in the gate.
@@ -183,7 +191,7 @@ namespace chdr::diagnostics {
         }
         const ProbeRecord& metadata() const { return record_m; }
 
-        /** @brief Sample E/B, separately supplied raw B and the current potential slot.
+        /** @brief Sample E/B, separately supplied raw B, the current potential slot and the source.
          * @details Calls outside the gate are harmless. Inside it, duplicate or skipped
          * steps are rejected so the recorded window sums still describe the data.
          * Phases are shared across cells; the device kernel reads only owned indices.
@@ -194,34 +202,50 @@ namespace chdr::diagnostics {
          * @param currentA Current A_n potential slot at this completed-solve count:
          * scalar potential in component zero and Cartesian vector potential in components
          * 1 through SpatialDim. Channel times/positions come from the bound LevelContract.
+         * @param source Source field that the last solve read: charge density in component
+         * zero and Cartesian current density in components 1 through SpatialDim.
          * @pre At count zero, reconstruct initial E/B after loading histories.
+         * @pre The source field still holds the source index
+         * LevelContract::sourceIndexAtObservation(step): the caller writes the next source
+         * after this call, not before it.
          * Prefer SolverFourierProbe for evolving solver fields: it supplies these arguments.
          */
         void sample(std::int64_t step, const EMFieldsType& electric, const EMFieldsType& magnetic,
-                    const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA) {
+                    const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA,
+                    const AJFourFieldsType& source) {
             if (step < record_m.firstStep_m || step >= record_m.firstStep_m + record_m.samples_m)
                 return;
             if (step != record_m.firstStep_m + samplesSeen_m)
                 throw std::logic_error("Probe samples must cover its gate exactly once in order");
             const double scale = record_m.dt_m * weight(samplesSeen_m++);
             preparePhases(step, scale);
-            accumulate(electric, magnetic, rawMagnetic, currentA);
+            accumulate(electric, magnetic, rawMagnetic, currentA, source);
         }
 
-        /** @brief Collect completed transforms and counts on communicator rank zero.
-         * @pre Collective after the complete gate, in the same order on every rank.
-         * @details Each cell's complete temporal sum is computed by its one owner.
-         * Other ranks supply zero in that output position, so MPI does not combine
-         * partial temporal sums in a different order. Ownership counts check this
-         * condition explicitly. Real and imaginary parts are transferred as plain
+        /** @brief Collect completed transforms and ownership counts on communicator rank zero.
+         * @pre Collective after the complete gate, in the same order on every rank, with the
+         * same box, channels and frequencies on every rank.
+         * @details Each cell's complete temporal sum is computed by its one owner. Each rank
+         * sends only its owned cells, each with its position in the record, by MPI_Gatherv.
+         * Rank zero copies every value to that position without arithmetic, so the record
+         * holds the owner's sums bit for bit at every rank count. Rank zero refuses a count of
+         * owned cells that differs from the box size before the values move, and afterwards a
+         * position outside the record or a cell without exactly one owner. Every rank then
+         * throws the same std::runtime_error. Real and imaginary parts are transferred as plain
          * doubles, avoiding any dependency on a complex MPI datatype mapping.
          */
         ProbeRecord gather() const {
             if (samplesSeen_m != record_m.samples_m)
                 throw std::logic_error("Cannot gather an incomplete Fourier probe gate");
-            auto result        = record_m;
-            const auto buffers = packOutput();
-            reduceOutput(buffers, result);
+            auto result           = record_m;
+            auto owned            = packOwned();
+            const bool root       = isRoot();
+            const auto cellCounts = gatherCellCounts(owned.cells_m.size());
+            requireOwnership(root && totalCells(cellCounts) != record_m.indices_m.size());
+            const auto cells  = gatherOwned(owned.cells_m, cellCounts, 1, MPI_INT);
+            const auto values = gatherOwned(owned.values_m, cellCounts, valueWidth(), MPI_DOUBLE);
+            owned             = {};  // Release the send buffers before rank zero fills the record.
+            requireOwnership(root && !placeOwned(cells, values, result));
             return result;
         }
 
@@ -234,9 +258,10 @@ namespace chdr::diagnostics {
         using ValueView                        = Kokkos::View<double****>;
         using VectorFieldView                  = EMFieldsType::view_type::const_type;
         using FourPotentialView                = AJFourFieldsType::view_type::const_type;
-        struct OutputBuffers {
+        /// Values of the owned cells in record order, and the record position of each cell.
+        struct OwnedOutput {
             std::vector<double> values_m;
-            std::vector<int> counts_m;
+            std::vector<int> cells_m;
         };
 
         /// Validate before allocating device buffers or making any collective call.
@@ -281,18 +306,44 @@ namespace chdr::diagnostics {
             if (channels.empty())
                 throw std::invalid_argument("Probe needs channels");
             for (const auto channel : channels) {
-                if ((channel.quantity_m == Quantity::Phi && channel.component_m != 0)
-                    || channel.component_m > 2 || channel.quantity_m == Quantity::Charge
-                    || channel.quantity_m == Quantity::Current)
-                    throw std::invalid_argument("Unsupported probe channel or component");
+                validateChannel(channel);
                 record_m.channels_m.push_back(
                     {channel,
-                     record_m.levels_m.halfStepLabel(channel.quantity_m, record_m.phiIsZero_m),
+                     record_m.levels_m.observationLabel(channel.quantity_m, record_m.phiIsZero_m),
                      record_m.levels_m.positionOffset(channel.quantity_m, channel.component_m)});
             }
         }
 
-        /// Reject out-of-domain boxes and bound the two-double output by MPI's integer count.
+        /** @brief Refuse a quantity or component that the probe cannot read.
+         * @details The charge density is not read. A current channel needs a written source
+         * at every sample, and at the observation of step zero no solve has read one
+         * (LevelContract::sourceIndexAtObservation gives the index -1).
+         */
+        void validateChannel(ProbeChannel channel) const {
+            if ((channel.quantity_m == Quantity::Phi && channel.component_m != 0)
+                || channel.component_m > 2 || channel.quantity_m == Quantity::Charge)
+                throw std::invalid_argument("Unsupported probe channel or component");
+            if (channel.quantity_m == Quantity::Current
+                && LevelContract::sourceIndexAtObservation(record_m.firstStep_m) < 0)
+                throw std::invalid_argument(
+                    "A current channel needs a gate after step zero, where no source is written");
+        }
+
+        /** @brief Quantities that a box on the outermost layer of a nonperiodic axis refuses.
+         * @details This layer supports the reconstruction of E and B, but its samples are no
+         * interior field samples for a radiation measurement. Its update reads no source
+         * (core/solver/README.md), so a current sample there is no source of the last solve.
+         * Potential channels remain valid there for checks of the boundary operator.
+         */
+        static bool excludedFromOuterLayer(Quantity quantity) {
+            return quantity == Quantity::Electric || quantity == Quantity::Magnetic
+                   || quantity == Quantity::RawMagnetic || quantity == Quantity::Current;
+        }
+
+        /** @brief Reject out-of-domain boxes and bound the record size by MPI's int count.
+         * @details The bound \f$2PCF\le2^{31}-1\f$ on the doubles of the record also bounds
+         * every count and displacement of the MPI_Gatherv calls in gather(), and P itself.
+         */
         void initializeGeometry(const EMFieldsType& geometry) {
             const auto& domain = geometry.getLayout().getDomain();
             std::size_t count  = 1;
@@ -301,18 +352,13 @@ namespace chdr::diagnostics {
                 if (box_m.first_m[d] < domain[d].first() || box_m.last_m[d] > domain[d].last()
                     || box_m.last_m[d] < box_m.first_m[d])
                     throw std::invalid_argument("Probe box lies outside the global domain");
-                // The closed outer layer supports reconstruction, but is not an
-                // interior field sample for a radiation measurement. Potential
-                // channels remain valid there for boundary-operator checks.
                 if (!geometry.getLayout().isPeriodic(d)
                     && (box_m.first_m[d] == domain[d].first()
                         || box_m.last_m[d] == domain[d].last())) {
                     for (const auto& channel : record_m.channels_m)
-                        if (channel.channel_m.quantity_m == Quantity::Electric
-                            || channel.channel_m.quantity_m == Quantity::Magnetic
-                            || channel.channel_m.quantity_m == Quantity::RawMagnetic)
+                        if (excludedFromOuterLayer(channel.channel_m.quantity_m))
                             throw std::invalid_argument(
-                                "Field probes must exclude the outermost open layer");
+                                "Field and current probes must exclude the outermost open layer");
                 }
                 const auto extent = std::size_t(box_m.last_m[d] - box_m.first_m[d] + 1);
                 if (extent > std::size_t(std::numeric_limits<int>::max()) / width / count)
@@ -450,6 +496,7 @@ namespace chdr::diagnostics {
          * @param magneticView Reconstructed B components, including convention-specific averaging.
          * @param rawMagneticView Unaveraged curl of the current vector potential.
          * @param currentAView Current four-component potential slot, ordered scalar then vector.
+         * @param sourceView Source that the last solve read, ordered charge then current.
          * @details No interpolation is performed; LevelContract supplies each channel's
          * physical position and time, and sample checks the completed-solve index.
          */
@@ -457,7 +504,8 @@ namespace chdr::diagnostics {
                                                         VectorFieldView electricView,
                                                         VectorFieldView magneticView,
                                                         VectorFieldView rawMagneticView,
-                                                        FourPotentialView currentAView) {
+                                                        FourPotentialView currentAView,
+                                                        FourPotentialView sourceView) {
             const unsigned component = channel.component_m;
             switch (channel.quantity_m) {
                 case Quantity::Electric:
@@ -470,6 +518,8 @@ namespace chdr::diagnostics {
                     return currentAView(i, j, k)[0];
                 case Quantity::VectorPotential:
                     return currentAView(i, j, k)[component + 1];
+                case Quantity::Current:
+                    return sourceView(i, j, k)[component + 1];
                 default:
                     return 0.0;
             }
@@ -481,27 +531,30 @@ namespace chdr::diagnostics {
          * @param magnetic Reconstructed B at the bound convention's output time.
          * @param rawMagnetic Separately reconstructed unaveraged B at the current A time.
          * @param currentA Current A_n slot: scalar potential then Cartesian vector potential.
+         * @param source Source that the last solve read: charge then Cartesian current density.
          * @details Frequency and real/imaginary accumulation order stay fixed.
          * CUDA extended host/device lambdas require a public enclosing member;
          * this access follows the same restriction documented by IPPL's FFT wrappers.
          * Call sample() for the public sampling protocol, including gate/phase preparation.
          */
         void accumulate(const EMFieldsType& electric, const EMFieldsType& magnetic,
-                        const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA) {
+                        const EMFieldsType& rawMagnetic, const AJFourFieldsType& currentA,
+                        const AJFourFieldsType& source) {
             const VectorFieldView e = electric.getView(), b = magnetic.getView(),
                                   raw = rawMagnetic.getView();
-            const FourPotentialView a = currentA.getView();
-            const auto cells          = cells_m;
-            const auto channels       = channels_m;
-            const auto sums           = sums_m;
-            const auto factors        = factors_m;
+            const FourPotentialView a = currentA.getView(), s = source.getView();
+            const auto cells        = cells_m;
+            const auto channels     = channels_m;
+            const auto sums         = sums_m;
+            const auto factors      = factors_m;
             const auto channelCount = channels.extent(0), frequencyCount = factors.extent(1);
             Kokkos::parallel_for(
                 "Fourier probe sample", cells.extent(0) * channelCount,
                 KOKKOS_LAMBDA(const std::size_t item) {
                     const auto cell = item / channelCount, channel = item % channelCount;
-                    const double value = readSample(channels(channel), cells(cell, 1),
-                                                    cells(cell, 2), cells(cell, 3), e, b, raw, a);
+                    const double value =
+                        readSample(channels(channel), cells(cell, 1), cells(cell, 2),
+                                   cells(cell, 3), e, b, raw, a, s);
                     for (std::size_t f = 0; f < frequencyCount; ++f)
                         for (unsigned part = 0; part < 2; ++part)
                             sums(cell, channel, f, part) += value * factors(channel, f, part);
@@ -509,46 +562,109 @@ namespace chdr::diagnostics {
         }
 
     private:
-        /// Scatter only owned accumulators into globally ordered zero-padded host buffers.
-        OutputBuffers packOutput() const {
+        /// True on communicator rank zero, which receives the record.
+        bool isRoot() const {
+            int rank;
+            MPI_Comm_rank(comm_m, &rank);
+            return rank == 0;
+        }
+
+        /// Doubles of one cell in the record: channels times frequencies times two parts.
+        std::size_t valueWidth() const {
+            return record_m.channels_m.size() * record_m.frequencies_m.size() * 2;
+        }
+
+        /// Copy the owned accumulators to the host, in the record value order of each cell.
+        OwnedOutput packOwned() const {
             const auto cells = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, cells_m);
             const auto sums  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sums_m);
-            const auto frequencies = record_m.frequencies_m.size();
-            const auto width       = record_m.channels_m.size() * frequencies * 2;
-            OutputBuffers buffers{std::vector<double>(record_m.indices_m.size() * width, 0.0),
-                                  std::vector<int>(record_m.indices_m.size(), 0)};
+            const auto frequencies = record_m.frequencies_m.size(), width = valueWidth();
+            OwnedOutput output{std::vector<double>(cells.extent(0) * width),
+                               std::vector<int>(cells.extent(0))};
             for (std::size_t cell = 0; cell < cells.extent(0); ++cell) {
-                const auto global        = std::size_t(cells(cell, 0));
-                buffers.counts_m[global] = 1;
+                output.cells_m[cell] = cells(cell, 0);
                 for (std::size_t c = 0; c < record_m.channels_m.size(); ++c)
                     for (std::size_t f = 0; f < frequencies; ++f)
                         for (unsigned part = 0; part < 2; ++part)
-                            buffers.values_m[global * width + 2 * (c * frequencies + f) + part] =
+                            output.values_m[cell * width + 2 * (c * frequencies + f) + part] =
                                 sums(cell, c, f, part);
             }
-            return buffers;
+            return output;
         }
 
-        /// Counts accompany the same global cell order, detecting gaps or duplicated ownership.
-        void reduceOutput(const OutputBuffers& buffers, ProbeRecord& result) const {
-            int rank;
-            MPI_Comm_rank(comm_m, &rank);
-            if (rank == 0) {
-                result.values_m.resize(buffers.values_m.size());
-                result.ownership_m.resize(buffers.counts_m.size());
-            }
-            MPI_Reduce(buffers.values_m.data(), result.values_m.data(),
-                       int(buffers.values_m.size()), MPI_DOUBLE, MPI_SUM, 0, comm_m);
-            MPI_Reduce(buffers.counts_m.data(), result.ownership_m.data(),
-                       int(buffers.counts_m.size()), MPI_INT, MPI_SUM, 0, comm_m);
-            int invalid =
-                rank == 0
-                && std::any_of(result.ownership_m.begin(), result.ownership_m.end(), [](int count) {
-                       return count != 1;
-                   });
+        /// Rank zero receives the number of owned cells of every rank; other ranks receive none.
+        std::vector<int> gatherCellCounts(std::size_t owned) const {
+            int ranks;
+            MPI_Comm_size(comm_m, &ranks);
+            std::vector<int> counts(isRoot() ? ranks : 0);
+            const int local = int(owned);
+            MPI_Gather(&local, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm_m);
+            return counts;
+        }
+
+        /// Sum of the owned cells over all ranks; zero on the ranks other than rank zero.
+        static std::size_t totalCells(const std::vector<int>& counts) {
+            std::size_t total = 0;
+            for (int count : counts)
+                total += std::size_t(count);
+            return total;
+        }
+
+        /// Rank zero decides; every rank throws the same error, so none waits in a collective.
+        void requireOwnership(bool invalidOnRoot) const {
+            int invalid = invalidOnRoot;
             MPI_Bcast(&invalid, 1, MPI_INT, 0, comm_m);
             if (invalid)
                 throw std::runtime_error("Fourier probe cells do not have exactly one owner");
+        }
+
+        /** @brief Gather the entries of the owned cells of every rank on rank zero, in rank order.
+         * @param local Entries of this rank, width per owned cell.
+         * @param cellCounts Owned cells of every rank on rank zero, empty on the other ranks.
+         * @param width Entries per cell: one record position, or valueWidth() doubles.
+         * @param type MPI type of one entry.
+         * @details MPI_Gatherv takes int counts and displacements [mpi2023Standard41, Sec. 6.5].
+         * gather() has checked that the owned cells sum to the P cells of the box, and
+         * initializeGeometry() bounds P times valueWidth() by the largest int, so no count or
+         * displacement overflows.
+         */
+        template <class Entry>
+        std::vector<Entry> gatherOwned(const std::vector<Entry>& local,
+                                       const std::vector<int>& cellCounts, std::size_t width,
+                                       MPI_Datatype type) const {
+            std::vector<int> counts(cellCounts.size()), displacements(cellCounts.size());
+            std::size_t total = 0;
+            for (std::size_t rank = 0; rank < cellCounts.size(); ++rank) {
+                counts[rank]        = int(std::size_t(cellCounts[rank]) * width);
+                displacements[rank] = int(total);
+                total += std::size_t(counts[rank]);
+            }
+            std::vector<Entry> received(total);
+            MPI_Gatherv(local.data(), int(local.size()), type, received.data(), counts.data(),
+                        displacements.data(), type, 0, comm_m);
+            return received;
+        }
+
+        /** @brief On rank zero, copy each received cell to its record position and count owners.
+         * @return False for a position outside the record or a cell without exactly one owner.
+         */
+        bool placeOwned(const std::vector<int>& cells, const std::vector<double>& values,
+                        ProbeRecord& result) const {
+            const std::size_t width = valueWidth(), total = result.indices_m.size();
+            result.values_m.assign(total * width, 0.0);
+            result.ownership_m.assign(total, 0);
+            bool inRange = true;
+            for (std::size_t n = 0; n < cells.size(); ++n) {
+                const bool inside = cells[n] >= 0 && std::size_t(cells[n]) < total;
+                inRange           = inRange && inside;
+                if (!inside)
+                    continue;
+                ++result.ownership_m[cells[n]];
+                std::copy_n(values.begin() + std::ptrdiff_t(n * width), width,
+                            result.values_m.begin() + std::ptrdiff_t(cells[n] * width));
+            }
+            const auto owned = std::count(result.ownership_m.begin(), result.ownership_m.end(), 1);
+            return inRange && std::size_t(owned) == total;
         }
 
         ProbeBox box_m;
@@ -568,8 +684,11 @@ namespace chdr::diagnostics {
      * @details sample() reads completedSolves() directly and reconstructs initial E/B
      * when the gate includes count zero. A requested raw-B channel gets separate storage
      * and is produced by computeRawMagneticField(); the common-time output is preserved.
-     * Reloading or reinitializing histories invalidates the binding. The solver and its
-     * caller-owned mesh/layout must outlive this object. Sampling remains opt-in.
+     * A current channel reads sourceField(). Call sample() after a solve and before the
+     * source of the next solve is written, as ChDRSimulationManager does with post_step()
+     * and pre_step(). Reloading or reinitializing histories invalidates the binding. The
+     * solver and its caller-owned mesh/layout must outlive this object. Sampling remains
+     * opt-in.
      */
     template <class SolverType>
     class SolverFourierProbe {
@@ -578,6 +697,7 @@ namespace chdr::diagnostics {
          * @param solver An initialized ChdrSolver with its final time step and loaded histories.
          * @param box Inclusive global-index sampling box.
          * @param channels Quantities and Cartesian components; scalar phi uses component zero.
+         * A current channel needs a gate that starts after step zero.
          * @param frequencies Frequencies in cycles per step.
          * @param firstStep First completed-solve count in the half-open gate.
          * @param samples Number of consecutive samples.
@@ -618,7 +738,8 @@ namespace chdr::diagnostics {
             if (raw_m)
                 solver_m.computeRawMagneticField(*raw_m);
             probe_m.sample(step, solver_m.electricField(), solver_m.magneticField(),
-                           raw_m ? *raw_m : solver_m.magneticField(), solver_m.A_n);
+                           raw_m ? *raw_m : solver_m.magneticField(), solver_m.A_n,
+                           solver_m.sourceField());
         }
         const ProbeRecord& metadata() const { return probe_m.metadata(); }
         ProbeRecord gather() const { return probe_m.gather(); }

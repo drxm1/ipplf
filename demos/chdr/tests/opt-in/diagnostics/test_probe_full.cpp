@@ -388,7 +388,8 @@ namespace {
         for (int step = 0; step < 100000; ++step) {
             signal.write(step, step >= 101 && step < 4197);
             for (auto& probe : probes)
-                probe->sample(step, fields.getE(), fields.getB(), raw, fields.getJ());
+                probe->sample(step, fields.getE(), fields.getB(), raw, fields.getJ(),
+                              fields.getJ());
         }
     }
 
@@ -566,7 +567,8 @@ namespace {
                            {{Quantity::Magnetic, 0}, {Quantity::RawMagnetic, 0}}, {0.125}, 9, 64);
         for (int step = 9; step < 73; ++step) {
             fields.getB() = std::cos(FourierProbe::phase(0.125, 2 * step - 1) + 0.3);
-            probe.sample(step, fields.getE(), fields.getB(), fields.getB(), fields.getJ());
+            probe.sample(step, fields.getE(), fields.getB(), fields.getB(), fields.getJ(),
+                         fields.getJ());
         }
         const auto record = probe.gather();
         if (ippl::Comm->rank() != 0)
@@ -658,7 +660,7 @@ namespace {
         SignalWriter signal(fields, raw, levels);
         for (int step = 101; step < 4197; ++step) {
             signal.write(step, true);
-            probe.sample(step, fields.getE(), fields.getB(), raw, fields.getJ());
+            probe.sample(step, fields.getE(), fields.getB(), raw, fields.getJ(), fields.getJ());
         }
         checkRecord(probe.gather(), 8, nullptr);
     }

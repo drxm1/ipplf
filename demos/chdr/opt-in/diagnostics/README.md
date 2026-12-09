@@ -1,15 +1,19 @@
 # ChDR opt-in diagnostics
 
-The six headers in this directory measure a running `ChdrSolver<Base>` (`core/solver/ChdrSolver.h`).
-They change neither its update nor its potential histories. All names are in namespace
-`chdr::diagnostics`.
+Seven of the eight headers in this directory measure a running `ChdrSolver<Base>`
+(`core/solver/ChdrSolver.h`). They change neither its update nor its potential histories. The
+eighth, `CompensatedSums.h`, is a summation helper and measures nothing. All names are in
+namespace `chdr::diagnostics`.
 
 - `Monitors.h` evaluates residuals of the discrete identities of the vacuum potential update.
 - `MonitorExpressions.h` supplies the residual arithmetic, its normalization and the reductions.
 - `MonitorRecords.h` evaluates the Gauss-law defect and compares it with its discrete formula.
 - `FourierProbe.h` accumulates running time transforms of selected field components.
+- `SpectralFlux.h` forms the spectral energy flux through a rectangle of cell faces from a gathered
+  probe record.
 - `FieldEnergy.h` sums the two discrete potential invariants of the O1-VS formulation.
 - `AlignedFieldEnergy.h` sums the electromagnetic energy of the time-aligned staggered R2 fields.
+- `CompensatedSums.h` holds the compensated sums that `FieldEnergy.h` and `SpectralFlux.h` use.
 
 The diagnostics are opt-in. No file under `core/` includes them, and `ChdrSolver::solve()`
 allocates and evaluates none of them. A program that uses them links the CMake target
@@ -263,30 +267,45 @@ argument error does not grow with the step count (deduction). The gate end \f$k_
 \f$2^{51}-2\f$, so the half-step index is exact in binary64.
 
 **Channels.** A `ProbeChannel` names a `Quantity` and a Cartesian component: `Electric`,
-`Magnetic` (output B), `RawMagnetic`, `Phi` (component zero) or `VectorPotential`. The probe does
-not interpolate: it reads each channel at its own staggered position and records per-channel
-coordinates \f$x_d=x_{0,d}+(i_d+1/2+o_d)h_d\f$, with \f$o_d\f$ from `LevelContract::positionOffset`
-[ryu2016potentialfdtd, Appendix A, Eqs. (19)-(24)]. R1 electric output has no single time label
-for a time-dependent scalar potential, so an R1 electric channel requires the explicit
-`phiIsZero`.
+`Magnetic` (output B), `RawMagnetic`, `Phi` (component zero), `VectorPotential` or `Current`. The
+probe does not interpolate: it reads each channel at its own staggered position and records
+per-channel coordinates \f$x_d=x_{0,d}+(i_d+1/2+o_d)h_d\f$, with \f$o_d\f$ from
+`LevelContract::positionOffset` [ryu2016potentialfdtd, Appendix A, Eqs. (19)-(24)]. R1 electric
+output has no single time label for a time-dependent scalar potential, so an R1 electric channel
+requires the explicit `phiIsZero`.
+
+A `Current` channel reads the source field. After \f$k\f$ solves the program writes the source
+index \f$k\f$ for the next solve, but only after the observation. At the observation the source
+field therefore still holds the index `LevelContract::sourceIndexAtObservation(k)` \f$=k-1\f$, the
+source of the last solve. The contract label of the current is relative to the source index, and
+`LevelContract::observationLabel` adds twice the difference of the two indices. With the current
+label zero of `LevelContract`, the sample after \f$k\f$ solves is \f$J^{k-1}\f$ at \f$t_{k-1}\f$,
+with \f$m_c=-2\f$ and the phase \f$e^{2\pi i\nu(k-1)}\f$. The probe does not average two source
+indices.
 
 **Contract.**
 
 - The constructor throws `std::invalid_argument` for an invalid gate (nonfinite or nonpositive
   \f$\Delta t\f$, negative first step, no samples, gate end beyond \f$2^{51}-2\f$), an unknown
   window, no frequencies, a frequency outside \f$(0,1/2)\f$ or with nonfinite \f$\omega\f$, no
-  channels, a `Charge` or `Current` channel, an invalid component, an R1 electric channel without
+  channels, a `Charge` channel, a `Current` channel with a gate that contains step zero (no
+  source is written there), an invalid component, an R1 electric channel without
   `phiIsZero`, a box outside the global domain or with a last index below its first, nonfinite
-  geometry or nonpositive spacing, or an output larger than one MPI count. It also refuses E, B
-  and raw-B channels in a box that touches the outermost layer of a nonperiodic axis: that layer
-  supports the field reconstruction but is not an interior field sample. Potential channels remain
-  valid there.
-- `sample(step, electric, magnetic, rawMagnetic, currentA)` ignores steps outside the gate. Inside
-  it, call it once per step, in order, on every rank; a duplicate or skipped step throws
-  `std::logic_error`. `step` is the completed-solve count; at count zero, reconstruct the initial
-  E and B first. All fields share the constructor field's layout and halo width.
-- `gather()` is collective and requires the complete gate (`std::logic_error` otherwise). A cell
-  without exactly one owner makes every rank throw `std::runtime_error`.
+  geometry or nonpositive spacing, or an output larger than one MPI count. It also refuses E, B,
+  raw-B and current channels in a box that touches the outermost layer of a nonperiodic axis:
+  that layer supports the field reconstruction but is not an interior field sample, and its
+  update reads no source. Potential channels remain valid there.
+- `sample(step, electric, magnetic, rawMagnetic, currentA, source)` ignores steps outside the
+  gate. Inside it, call it once per step, in order, on every rank; a duplicate or skipped step
+  throws `std::logic_error`. `step` is the completed-solve count; at count zero, reconstruct the
+  initial E and B first. `source` is the source field that the last solve read: call `sample`
+  before the program writes the source of the next solve. All fields share the constructor
+  field's layout and halo width.
+- `gather()` is collective and requires the complete gate (`std::logic_error` otherwise). All ranks
+  must construct the probe with the same box, channels and frequencies. Before the values move,
+  rank zero checks that the owned cells of all ranks add up to the box size. After they arrive, it
+  checks that every received record position lies inside the record and that every cell has
+  exactly one owner. If a check fails, every rank throws `std::runtime_error`.
 
 `SolverFourierProbe` binds a probe to one solver and takes \f$\Delta t\f$, the `LevelContract` and
 the history revision from it. Construct it after the time step is selected and the histories are
@@ -294,7 +313,9 @@ loaded; it throws `std::invalid_argument` for a gate that starts before `complet
 its parameterless `sample()` at every completed-solve count in the gate, including count zero
 before the first solve, where it calls `evaluateInitialFields()`. For a raw-B channel it allocates one
 three-component field and calls `computeRawMagneticField()` in each sample; the output B is not
-changed. After a history reload, `initialize()` or a time-step change, `sample()` throws
+changed. A current channel reads `sourceField()`, so call `sample()` after the solve and before
+the source of the next solve is written, as `ChDRSimulationManager` does with `post_step()` and
+`pre_step()`. After a history reload, `initialize()` or a time-step change, `sample()` throws
 `std::logic_error`. The solver and its mesh and layout must outlive the binding.
 
 **Cost and output.** For \f$P\f$ global box cells (\f$P_{\mathrm{local}}\f$ owned), \f$C\f$ channels
@@ -302,20 +323,135 @@ and \f$F\f$ frequencies, each rank stores \f$P\f$ global indices and \f$PC\f$ co
 host; the device holds \f$2P_{\mathrm{local}}CF\f$ accumulator doubles and a \f$2CF\f$ phase table.
 Each sample waits for the preceding sample kernel, evaluates the phases on the host, copies them
 to the device and launches one kernel over \f$P_{\mathrm{local}}C\f$ work items with \f$2F\f$
-multiply-adds each, without MPI. `gather()` allocates \f$2PCF\f$ doubles on each rank and another
-\f$2PCF\f$ on rank zero, and calls `MPI_Reduce` twice and `MPI_Bcast` once; budget these buffers
-for a large plane. Each cell's temporal sum comes from its single owner, and the other ranks
-contribute zero. Adding zeros is exact, so the gathered value equals the owner's sum for every
-rank count (deduction). Real and imaginary parts travel as `MPI_DOUBLE`, because IPPL's type table
-maps `Kokkos::complex<double>` to `MPI_CXX_FLOAT_COMPLEX` (`src/Communicate/DataTypes.h`), a type
-of half the size. `gather()` returns a `ProbeRecord` whose values are complete on communicator
-rank zero only; other ranks receive the metadata with empty `values_m` and `ownership_m`.
+multiply-adds each, without MPI. `gather()` copies the owned accumulators to a host buffer of
+\f$2P_{\mathrm{local}}CF\f$ doubles, together with the record position of each owned cell.
+`MPI_Gather` collects the number of owned cells of each rank on rank zero, and two `MPI_Gatherv`
+calls collect the positions and the values in rank order [mpi2023Standard41, section 6.5]. Rank
+zero copies each received cell to its record position without arithmetic. The gathered value is
+therefore the owner's temporal sum bit for bit at every rank count, signed zeros and NaN payloads
+included. Rank zero holds a receive buffer of \f$2PCF\f$ doubles and \f$P\f$ ints and the record
+of another \f$2PCF\f$ doubles. It releases its send buffer before it fills the record. No other
+rank allocates a global value array. Two `MPI_Bcast` calls distribute the results of the
+ownership checks. The constructor bound \f$2PCF\le2^{31}-1\f$ also bounds every count and
+displacement of the `MPI_Gatherv` calls, which take `int` arguments. Real and imaginary parts
+travel as `MPI_DOUBLE`, because IPPL's type table maps `Kokkos::complex<double>` to
+`MPI_CXX_FLOAT_COMPLEX` (`src/Communicate/DataTypes.h`), a type of half the size. `gather()`
+returns a `ProbeRecord` whose values are complete on communicator rank zero only; other ranks
+receive the metadata with empty `values_m` and `ownership_m`.
 `values_m` is ordered cell, channel, frequency, real/imaginary part, with cells in x, y, z order
 and z contiguous; `value(cell, channel, frequency)` returns one complex value. The metadata holds
 the gate, \f$\Delta t\f$, the window and its sums, the `LevelContract`, `phiIsZero_m`, origin,
 spacing, the frequencies in cycles per step and the angular frequencies \f$2\pi\nu/\Delta t\f$,
 the channel labels and offsets, global indices, coordinates and ownership counts. The probe
 writes no file.
+
+## Spectral flux (`SpectralFlux.h`)
+
+`spectralFlux(record, surface)` computes the spectral energy flux through a rectangle of cell faces
+from one gathered `ProbeRecord`. `subtract(a, b)` replaces the amplitudes of record `a` by the
+difference of two matched records. Both functions run on the host with the record of
+communicator rank zero. They make no MPI call and launch no kernel.
+
+```cpp
+const FluxSurface surface{2, 1, iS, {ia0, ib0}, {ia1, ib1}};  // normal z, flux along +z
+SolverFourierProbe probe(solver, fluxProbeBox(surface, solver.levelContract()),
+                         fluxProbeChannels(surface), frequencies, k0, N);
+// sample() at every count of the gate, as for the probe above
+const ProbeRecord record = probe.gather();  // collective
+if (rank == 0)
+    flux = spectralFlux(record, surface).terms_m[f].total();
+```
+
+**Surface.** `FluxSurface` holds the normal axis \f$d\f$, the orientation \f$s=\pm1\f$, the global
+layer index \f$i_S\f$ and an inclusive rectangle \f$R\f$ of global index pairs \f$(i_a,i_b)\f$, with
+\f$a=(d+1)\bmod3\f$ and \f$b=(d+2)\bmod3\f$, so that \f$\mathbf e_a\times\mathbf e_b=\mathbf e_d\f$.
+The flux along \f$s\mathbf e_d\f$ counts as positive. The surface consists of the positive cell
+faces normal to \f$d\f$ of the cells of layer \f$i_S\f$ over \f$R\f$. The flux needs the staggered
+reading (see **Readings**). `fluxProbeBox(surface, contract)` returns the layers \f$i_S\f$ and
+\f$i_S+1\f$ over \f$R\f$. The probe constructor checks this box against the global index range
+\f$[g_0,g_1]\f$ of each axis with two rules. First, the box must lie inside the range, also on a
+periodic axis, so \f$i_S\f$ cannot be the last layer of an axis. Second, on an axis that is not
+periodic, a box with an E, B or raw-B channel must not start at \f$g_0\f$ and must not end at
+\f$g_1\f$ (see the probe contract above). For the flux channels this requires \f$g_0<i_S\f$ and
+\f$i_S+1<g_1\f$ on a non-periodic normal axis, and \f$R\f$ strictly inside \f$[g_0,g_1]\f$ on a
+non-periodic tangential axis. `fluxProbeChannels(surface)` returns
+\f$E_a\f$, \f$E_b\f$, \f$B_a\f$ and \f$B_b\f$. A record may hold more channels and cells, in any
+order: `spectralFlux` finds its channels by quantity and component and its cells by global index.
+
+**Definition.** For each frequency \f$\nu\f$ of the record, \f$\Phi_S=\Phi_S^{(1)}+\Phi_S^{(2)}\f$
+with
+\f[\Phi_S^{(1)}=2sh_ah_b\sum_{\mathbf i\in\mathcal S}\mathrm{Re}\bigl[\langle\hat E_a\rangle\hat B_b^*\bigr],
+\qquad
+\Phi_S^{(2)}=-2sh_ah_b\sum_{\mathbf i\in\mathcal S}\mathrm{Re}\bigl[\langle\hat E_b\rangle\hat B_a^*\bigr],\f]
+where \f$\mathcal S\f$ is the set of surface cells and \f$\langle\cdot\rangle\f$ the mean of the
+layers \f$i_S\f$ and \f$i_S+1\f$. The first term is sampled on the centers of the cell edges
+parallel to \f$b\f$ in the plane of the surface, the second on those parallel to \f$a\f$
+[ryu2016potentialfdtd, Appendix A, Eqs. (19)-(24)]. \f$\Phi_S\f$ is the discrete form of
+\f[\frac{dW_S}{df}=2\int_S\mathrm{Re}\bigl(\tilde{\mathbf E}\times\tilde{\mathbf H}^*\bigr)\cdot\mathbf n\,dA\f]
+at \f$f=\nu/\Delta t\f$, with \f$\mathbf n=s\mathbf e_d\f$ and \f$\mathbf H=\mathbf B\f$ in solver
+units. The integrand is that of [oskooi2010meep, section 5.1, Eq. (5)], which conjugates
+\f$\mathbf E\f$ instead and so has the same real part. The factor two is the Parseval identity of a
+real signal, written for positive frequencies only (deduction). The products are formed from the
+transformed amplitudes, because the transform of the instantaneous flux is not the flux of the
+transforms [oskooi2010meep, section 5.1, footnote 3]. The unit is the solver energy times the
+solver time. There is no division by the sample count, the window sum or the area.
+
+**Pairing.** In the staggered reading the pairing is the energy flux of the leapfrog scheme
+(deduction). The reconstructed fields obey \f$(B^n-B^{n-1})/\Delta t=-C_+E^{n-1/2}\f$ with the forward curl \f$C_+\f$. Without
+charge, current and gauge residual they also obey
+\f$\varepsilon(E^{n+1/2}-E^{n-1/2})/\Delta t=C_-B^n\f$ with the backward curl \f$C_-\f$. Insertion
+of both laws into the change of the discrete field energy of a slab of cell layers leaves only the
+products on the two bounding planes. The permittivity cancels before the sums are rearranged, so
+the pairing also holds where the surface lies on a dielectric interface. The balance for
+continuous time on a closed grid is [schuhmann2001DiscreteEnergyFIT, Eq. (30)]. The text after
+that equation states that the radiation term of a sub-domain needs a discrete energy-flow vector,
+for which components of the discrete electric and magnetic voltages are interpolated locally. The
+two-point mean of \f$E\f$ along the normal is such a local interpolation (deduction). Under R2 the
+half-step labels of `Electric` and `Magnetic` are both \f$-1\f$, because the magnetic output is the
+mean of the raw fields of two adjacent potential slots [fallahi2020mithra20fullwavesimulation,
+Eqs. (3.50)-(3.52)].
+
+**Readings.** `spectralFlux` takes the time and the position of each factor from the record, that
+is, from the half-step labels and position offsets that the probe resolved from the solver's
+`LevelContract`. The four channels must have one half-step label, which refuses R1. Both pairs
+\f$(E_a,B_b)\f$ and \f$(E_b,B_a)\f$ must have equal tangential offsets and a magnetic offset along
+\f$d\f$ that is one half larger than the electric one. This is the staggered reading, and the
+two-layer mean then places E at the magnetic sample. The mean is linear, so it acts on the
+transformed amplitudes and not on the time samples (deduction). Every other combination is
+refused, also the collocated reading. There no product of E and B samples near the plane is the
+energy flux of the update (deduction): the centered difference \f$D_c\f$ couples a cell layer only
+with its two neighbours, so a summation by parts across the plane gives products of E in one
+layer with B in the next layer. In addition, Ampère's law with the centered curl does not hold,
+because the Laplacian of the update differs from \f$D_c\cdot D_c\f$ (`core/solver/README.md`,
+section "Operators"). The energy balance of a region could therefore not close.
+
+**Refusals.** `spectralFlux` throws `std::invalid_argument` for an invalid surface, a record
+without complete values (the record of a rank other than zero), a missing tangential channel,
+half-step labels that differ, component positions other than the staggered reading, or a required
+cell that is missing or listed twice. `fluxProbeBox` refuses an invalid surface and a contract
+with other component positions too.
+
+**Summation.** The terms (`firstTerm_m`, `secondTerm_m`) and the sums of the magnitudes of their
+summands (`firstTermAbsoluteSum_m`, `secondTermAbsoluteSum_m`) are compensated sums
+[ogita2005AccurateSumDot, Algorithms 3.1 and 4.1], computed with `CompensatedSums<4>` of
+`CompensatedSums.h`. The sums run over \f$R\f$ in a fixed order, \f$i_a\f$ outer and \f$i_b\f$
+inner. The result therefore depends neither on the order of cells
+and channels in the record nor on the rank count. The magnitude sums give the scale of the
+cancellation, which is large in a near field. They are not a flux.
+`spectralFlux(record, surface, true)` also returns both summands of every cell of \f$R\f$
+(`FluxSpectrum::summand`).
+
+**Difference of two runs.** Two runs, one in the incident medium and one with the structure, give
+the transform of the scattered field as the difference of their transforms on the surface
+[oskooi2013sources, section 4.3]. `subtract(a, b)` forms this difference in `a`, and
+`spectralFlux` of the difference is the scattered flux. `subtract` throws `std::invalid_argument`
+unless both records hold complete values and agree exactly in the gate, \f$\Delta t\f$, the
+window, the `LevelContract` with `phiIsZero_m`, the frequencies, the channels with their labels
+and offsets, and the cell indices in the same order on the same origin and spacing.
+
+**Cost.** Per frequency, `spectralFlux` reads six complex values per cell of \f$R\f$. With the
+summands it allocates
+\f$2F\lvert R\rvert\f$ doubles. It uses no device memory and writes no file.
 
 ## Potential invariants (`FieldEnergy.h`)
 
@@ -356,8 +492,11 @@ the magnitudes of the elementary terms: a cancellation scale, not an energy.
 
 The rounding-error bound of a plain sum grows with the number of terms times the sum of their
 magnitudes [jeannerod2013ImprovedErrorBounds, section 1, Eq. (1.5)]; for many cells it can exceed
-the drift that a conservation check must resolve. All sums are therefore compensated: TwoSum keeps
-the rounding residual of each addition [ogita2005AccurateSumDot, Algorithm 3.1]. MPI may change
+the drift that a conservation check must resolve. All sums are therefore compensated, with the six
+slots of `CompensatedSums<6>` (`CompensatedSums.h`): TwoSum keeps the rounding residual of each
+addition [ogita2005AccurateSumDot, Algorithm 3.1], and the residuals are added in a cascade
+[ogita2005AccurateSumDot, Algorithm 4.1]. The Kokkos reduction joins two partial sums by adding
+the leading value and the residual of each slot of one to the other. MPI may change
 the evaluation order of a reduction and advises gathering the operands when the order matters
 [mpi2023Standard41, section 6.9.1, p. 226]. `MPI_Allgather` therefore collects twelve doubles per
 rank, and every rank merges them in increasing rank order, so the record is identical on every
@@ -426,8 +565,8 @@ ctest --test-dir build --no-tests=error -R '^chdr\.diagnostics\.' --output-on-fa
 ```
 
 Most suites have a `.serial` entry and, with an MPI launcher, a `.mpi2` entry on two ranks.
-The energy suite runs on two ranks and includes a one-rank replay; the Mur-layer refusals run
-only on one rank. The probe rank comparison runs its gate checks at both rank counts. All
+The energy suite runs on two ranks and includes a one-rank replay; the Mur-layer refusals and
+the compensated sums run only on one rank. The probe rank comparison runs its gate checks at both rank counts. All
 entries use one OpenMP thread per rank and the labels `chdr;diagnostics;unit`, plus `mpi` for two
 ranks and `probe;mpi` for `chdr.diagnostics.probe.ranks`. The timeout is 60 s, except for
 `chdr.diagnostics.probe.ranks`, which runs the probe suite on one rank and on two ranks in two
@@ -439,10 +578,12 @@ their measured maxima; `ctest -V` shows them.
 | `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp`, `InterfaceEnergy.*` | O1-VS dielectric slab, \f$\varepsilon=2.13\f$, random histories, 50 source-free steps: relative drift of \f$W_A\f$ and \f$W_\Phi\f$ at most \f$10^{-12}\f$; against a run on `MPI_COMM_SELF`, bitwise equal histories and energy parts within \f$10^{-14}\f$ of the initial total; decomposition normal and tangential to the slab |
 | `chdr.diagnostics.monitors` | `test_monitors.cpp`, `ChdrMonitors.*` | Collocated random and Nyquist data, R1, R2 and R2Prime, Standard and NonStandard: magnetic divergence and Faraday at most \f$10^{-12}\f$; a planted E error is detected; exact zeros for zero data; planted continuity values; continuity unavailable after gaps and reloads |
 | `chdr.diagnostics.monitor-records` | `test_monitor_records.cpp`, `ChdrMonitorRecords.*` | Collocated `gauss_m` at most \f$10^{-12}\f$ for each reconstruction and stencil; result unchanged after a live-source overwrite |
-| `chdr.diagnostics.probe` | `test_probe.cpp`, `FourierProbe.*` | Refusals, gate order, FMA phase against an integer reference, Hann weights and sums, collective ownership failure (two ranks only) |
-| `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp`, `MurLayer.ProbeAndMonitorRefusals` | In both readings, field probes refused on the outermost Mur layer and potentials accepted there; `Monitors` refused on a layout with a nonperiodic axis |
+| `chdr.diagnostics.probe` | `test_probe.cpp`, `FourierProbe.*` | Refusals, gate order, FMA phase against an integer reference, Hann weights and sums, collective ownership failure (two ranks only), current channel against the source written before each solve |
+| `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp`, `MurLayer.ProbeAndMonitorRefusals` | In both readings, field and current probes refused on the outermost Mur layer and potentials accepted there; `Monitors` refused on a layout with a nonperiodic axis |
 | `chdr.diagnostics.probe_wiring` | `test_probe_full.cpp`, four `FourierProbeSpectra` tests | Label-shift factor \f$e^{i\pi\nu}\f$; channel labels and coordinates for each supported reading and reconstruction; staggered plane against the closed form; `SolverFourierProbe` on an evolving mode in five solver configurations |
 | `chdr.diagnostics.probe.ranks` | `compare_probe_ranks.py`, `test_probe_full.cpp`, `FourierProbeSpectra.FrozenGatesAndNaNGhosts` | On one and two ranks: two planes (rectangle and Hann) and six points over 100000 steps with NaN in every halo, each value within \f$10^{-12}R\f$ of a long-double closed form; a wrong half-step label differs by at least \f$10^{-6}R\f$; the outputs at both rank counts agree within \f$10^{-14}R\f$ |
+| `chdr.diagnostics.spectral-flux` | `test_spectral_flux.cpp`, `SpectralFlux.*` | Hand-made records of a sampled plane wave with free complex amplitudes, three normals, both orientations and reversed cell order: both terms within \f$10^{-13}\f$ of their magnitude sums; refusals, also of the collocated reading; exact `subtract`. O1-VS solver, \f$\varepsilon=2.13\f$, staggered R2, lattice plane wave over two periods, three cross-sections: both terms within \f$10^{-14}\f$ of the lattice value, flux at an empty bin below \f$10^{-28}\f$ of the magnitude sums; on two ranks the layers \f$i_S\f$ and \f$i_S+1\f$ normal to x lie on different ranks |
+| `chdr.diagnostics.compensated-sums.serial` | `test_compensated_sums.cpp`, `CompensatedSums.*` | The terms \f$1\f$, \f$10^{100}\f$, \f$1\f$, \f$-10^{100}\f$ give 0 in plain addition and exactly 2 compensated; `merge` of two partial sums gives the same 2, and a second slot keeps its own exact sum |
 
 \f$R=\Delta t\,S_1\sum_s\lvert a_s\rvert\f$ bounds the transform of the test signal with tone
 amplitudes \f$a_s\f$ (deduction from [oskooi2010meep, Eq. (6)] and
@@ -490,6 +631,7 @@ The citation keys used in this README and in the headers of this directory ident
 - `mpi2023Standard41`: Message Passing Interface Forum (2023), [MPI: A Message-Passing Interface Standard, Version 4.1](https://www.mpi-forum.org/docs/mpi-4.1/mpi41-report.pdf).
 - `sakkaplangkul2021YeeDispersiveMedia`: Puttha Sakkaplangkul and Vrushali A. Bokil (2021), [Convergence Analysis of Yee-FDTD Schemes for 3D Maxwell's Equations in Linear Dispersive Media](https://doi.org/10.4208/ijnam.v18.n4.p524), Int. J. Numer. Anal. Model. 18, 524–568.
 - `ellingson2020ElectromagneticsVol2`: Steven W. Ellingson (2020), [Electromagnetics, Vol. 2](https://doi.org/10.21061/electromagnetics-vol-2), Virginia Tech Publishing.
+- `schuhmann2001DiscreteEnergyFIT`: Rolf Schuhmann and Thomas Weiland (2001), [Conservation of Discrete Energy and Related Laws in the Finite Integration Technique](https://doi.org/10.2528/PIER00080112), Progress In Electromagnetics Research 32, 301–316.
 
 [fallahi]: https://arxiv.org/abs/2009.13645
 [gauge]: https://arxiv.org/abs/2410.18414

@@ -27,7 +27,8 @@ mesh entries `chdr.mesh.mpi2` and `chdr.mesh.brick.mpi2` use two threads per
 rank and declare four processors).
 CTest counts the declared processors of each entry against `--parallel`.
 
-The full configuration with MPI registers 216 enabled entries. The fast selection includes 167.
+The full configuration with MPI registers 221 enabled entries outside `experiments/`.
+The fast selection includes 172 of them.
 All 215 entries registered on 2026-11-03 passed in that day's full run, with
 `--parallel 16`, in 703.94 s of wall time on a 16-core AMD Ryzen 9 9950X3D
 (RelWithDebInfo, GCC 15.3, Open MPI 5.0.10, Kokkos 5.2.2). The timing columns
@@ -127,7 +128,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
 | `core/solver/formulation` | 2 | 1, 204 | 4 / 4 |
-| `opt-in/diagnostics` | 11 | 7, 1538 | 22 / 22 |
+| `opt-in/diagnostics` | 14 | 9, 2028 | 27 / 27 |
 | `apps/vacuum-wave` | 13 | 13, 2096 | 71 / 71 |
 | `apps/planar-interface` | 5 | 2, 406 | 705 / 8 |
 | `apps/interface-movies` | 3 | 1, 140 | 17 / 17 |
@@ -270,7 +271,7 @@ runs the bounded-history cases and the stability-endpoint records. The name
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.solver.contract.{serial,mpi2}` | `operators/test_solver_contract.cpp` (196) · `ChdrSolverContract` (7 tests) | With R1, `ChdrSolver` gives E and B exactly equal to IPPL's Standard solver (maximum difference zero) after each of 128 steps of a vacuum plane wave; it declares the label times, honours the selected reconstruction and refuses a halo width of 2, rebinding, distinct layout owners and (two ranks) a rank with one cell. | regression record (exact numerical equality); refusal | `unit`, `mpi` | 1.7 / 1.6 |
+| `chdr.solver.contract.{serial,mpi2}` | `operators/test_solver_contract.cpp` (222) · `ChdrSolverContract` (8 tests) | With R1, `ChdrSolver` gives E and B exactly equal to IPPL's Standard solver (maximum difference zero) after each of 128 steps of a vacuum plane wave; it declares the label times and the observation labels of charge and current from the time placement table, honours the selected reconstruction and refuses a halo width of 2, rebinding, distinct layout owners and (two ranks) a rank with one cell. | regression record (exact numerical equality); refusal | `unit`, `mpi` | 1.7 / 1.6 |
 | `chdr.solver.compact.serial` | `operators/test_compact.cpp` (85) · `CompactOperators` | The forward and backward `staggeredDifference` of one sampled sine mode equal the signed half-cell symbol on each axis to `1e-12`. | exact lattice value | `unit` | 1.6 |
 | `chdr.solver.staggered.{serial,mpi2}` | `operators/test_staggered.cpp` (378) · `ChdrStaggered` (7 tests) | In the staggered reading with R2, the two-pass Laplacian equals the 7-point Laplacian on rough data, the discrete identities and the continuity monitor hold to `1e-12`, discrete gauge waves give E and B at most `1e-12` of the gradient scale, and R1, R2Prime and NonStandard are refused. | exact lattice value; self-consistency (identities, refusal) | `unit`, `mpi` | 2.4 / 2.1 |
 | `chdr.solver.setup.{serial,mpi2}` | `operators/test_setup.cpp` (105) · `BoxSetup` (2 tests) | After `preparePotentialHalo`, every allocated cell of the four-potential (faces, edges, corners) equals the periodic copy of its integer identifier, for each split axis; invalid geometries throw. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.6 |
@@ -475,11 +476,12 @@ reading. Each entry runs all six tests of the suite `O1VS`. Run it with
 |---|---|---|---|---|---|
 | `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (213) · `O1VS` (6 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
 
-## `opt-in/diagnostics`: monitors, probe and energy
+## `opt-in/diagnostics`: monitors, probe, energy and spectral flux
 
 These tests check the residual monitors, the Gauss formula check, the Fourier
-probe and the potential invariant of `opt-in/diagnostics/`. One executable,
-`test-chdr-diagnostics`, holds all suites. `chdr.diagnostics.probe.ranks` runs
+probe, the potential invariant, the spectral flux and the compensated sums of
+`opt-in/diagnostics/`. One executable, `test-chdr-diagnostics`, holds all
+suites. `chdr.diagnostics.probe.ranks` runs
 the long probe test on one and on two ranks through `compare_probe_ranks.py`
 and compares the two output files. Run them with
 `ctest --test-dir build -R '^chdr\.diagnostics\.' --output-on-failure`.
@@ -489,10 +491,12 @@ and compares the two output files. Run them with
 | `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp` (134) · `InterfaceEnergy` (2 tests) | An O1-VS slab (\f$\varepsilon_r=2.13\f$) evolves random histories for 50 solves, split across the slab face and along it: the vector and scalar potential invariants drift by at most `1e-12`, histories are bitwise equal to a one-rank replay, and energy records agree within `1e-14`. | one against two ranks; self-consistency | `unit`, `mpi` | 1.6 |
 | `chdr.diagnostics.monitors.{serial,mpi2}` | `test_monitors.cpp` (252) · `ChdrMonitors` (5 tests) | On rough data with Nyquist content, the normalized divergence and Faraday residuals stay at most `1e-12`, a planted E error is detected, the continuity residual matches a planted value \f$p\f$ (maximum \f$\lvert p\rvert\f$, L2 norm \f$\lvert p\rvert\sqrt{960}\f$, signed cell values) to `1e-12` of its scale, and wrong call order is refused. | exact lattice value (identities); refusal | `unit`, `mpi` | 1.7 / 1.7 |
 | `chdr.diagnostics.monitor-records.{serial,mpi2}` | `test_monitor_records.cpp` (138) · `ChdrMonitorRecords` (3 tests) | The normalized mismatch between the Gauss defect and its discrete formula is at most `1e-12`, and the report keeps this mismatch and the L2 norm of the defect after the live source changes. `gaussDefect` with the retained source gives the defect of the report bit for bit, collocated and staggered (Standard, R2). | exact lattice value; self-consistency | `unit`, `mpi` | 1.7 / 1.6 |
-| `chdr.diagnostics.probe.{serial,mpi2}` | `test_probe.cpp` (178) · `FourierProbe` (5 tests) | `FourierProbe` refuses invalid input, its phase equals an integer reference to `2e-15` at steps near \f$2^{52}\f$, Hann weights match \f$\sin^2(\pi n/N)\f$, and (two ranks) an unowned box fails on all ranks. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.6 |
-| `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp` (43) · `MurLayer` | E, B and raw-B probe boxes on Mur faces and the monitors on a Mur layout throw; a box one cell inside and a \f$\Phi\f$ box on the face do not. | refusal | `unit` | 1.6 |
-| `chdr.diagnostics.probe_wiring.{serial,mpi2}` | `test_probe_full.cpp` (665) · `FourierProbeSpectra` (4 tests) | Channel labels and coordinates equal fixed tables, a staggered plane equals the finite-window closed form to `1e-12` of its scale, and probes on an evolved mode equal the discrete samples. | exact lattice value | `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.diagnostics.probe.{serial,mpi2}` | `test_probe.cpp` (284) · `FourierProbe` (6 tests) | `FourierProbe` refuses invalid input, its phase equals an integer reference to `2e-15` at steps near \f$2^{52}\f$, Hann weights match \f$\sin^2(\pi n/N)\f$, (two ranks) an unowned box fails on all ranks, and a current channel after the solve \f$n\f$ holds the source written before this solve, with its time label, to `1e-14` of the term sum. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.7 |
+| `chdr.diagnostics.mur-layer-refusals.serial` | `test_mur_layer.cpp` (46) · `MurLayer` | E, B, raw-B and current probe boxes on Mur faces and the monitors on a Mur layout throw; a box one cell inside and a \f$\Phi\f$ box on the face do not. | refusal | `unit` | 1.6 |
+| `chdr.diagnostics.probe_wiring.{serial,mpi2}` | `test_probe_full.cpp` (667) · `FourierProbeSpectra` (4 tests) | Channel labels and coordinates equal fixed tables, a staggered plane equals the finite-window closed form to `1e-12` of its scale, and probes on an evolved mode equal the discrete samples. | exact lattice value | `unit`, `mpi` | 1.8 / 1.7 |
 | `chdr.diagnostics.probe.ranks` | `compare_probe_ranks.py` (128) | Runs `FrozenGatesAndNaNGhosts` on one and two ranks; all 17292 complex outputs agree to `1e-14` of the scale. | one against two ranks | `unit`, `probe`, `mpi` | 5.7 |
+| `chdr.diagnostics.spectral-flux.{serial,mpi2}` | `test_spectral_flux.cpp` (449) · `SpectralFlux` (4 tests) | Hand-made records of a sampled plane wave with free complex amplitudes give both terms of `spectralFlux` to `1e-13` of their absolute sums, for three normals, both orientations and a reversed cell order. Other half-step labels, a missing channel or layer, other component positions and the collocated reading are refused, and `subtract` gives the exact difference and refuses other frequencies or another cell order. An O1-VS solver (\f$\varepsilon_r=2.13\f$, R2, staggered) evolves a lattice plane wave over two periods; on three cross-sections both terms equal the lattice value to `1e-14`, and the flux at an empty frequency bin is below `1e-28` of the absolute sums. On two ranks the two layers of the cross-section normal to x lie on different ranks. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.7 |
+| `chdr.diagnostics.compensated-sums.serial` | `test_compensated_sums.cpp` (44) · `CompensatedSums` (2 tests) | The terms \f$1\f$, \f$10^{100}\f$, \f$1\f$, \f$-10^{100}\f$ give 0 in plain addition and exactly 2 in `CompensatedSums`. `merge` of two partial sums of these terms gives exactly 2, and a second slot keeps its own exact sum. | self-consistency (exact sum) | `unit` | 1.6 |
 
 ## `apps/vacuum-wave`: the vacuum-wave program and the field writer
 
@@ -591,7 +595,7 @@ section or equation they use.
   Electromagnetic Theory with Generalized Gauge for Inhomogeneous Anisotropic
   Media*, [arXiv:1406.4780](https://arxiv.org/abs/1406.4780). Cited in
   `core/material/OwnerOracles.h`, `apps/planar-interface/InterfaceOracles.h`,
-  `opt-in/diagnostics/test_interface_energy.cpp`,
+  `opt-in/diagnostics/test_interface_energy.cpp`, `test_spectral_flux.cpp`,
   `core/solver/formulation/test_o1vs_regression.cpp` and ten files of `core/solver`.
 - `christlieb2024GaugeConserving`: A. J. Christlieb, W. A. Sands and S. R.
   White (2025), *A Particle-in-Cell Method for Plasmas with a Generalized
@@ -624,7 +628,7 @@ section or equation they use.
   Full-Wave Simulation Tool for Free Electron Lasers*,
   [arXiv:2009.13645](https://arxiv.org/abs/2009.13645). Cited in
   `src/MaxwellSolvers/OuterLayerOracles.h`, `apps/planar-interface/InterfaceOracles.h`,
-  `opt-in/diagnostics/test_probe_full.cpp`, seven files of `apps/vacuum-wave` and
+  `opt-in/diagnostics/test_probe_full.cpp`, `test_spectral_flux.cpp`, seven files of `apps/vacuum-wave` and
   twenty files of `core/solver`.
 - `fitzpatrick2014ClassicalElectromagnetism`: R. Fitzpatrick (2014), *Classical
   Electromagnetism*, <https://farside.ph.utexas.edu/teaching/jk1/jk1.html>.
@@ -683,20 +687,24 @@ section or equation they use.
   `core/material/OwnerOracles.h`, `core/solver/mur/ReflectionOracles.h`,
   `core/solver/mur/OpenRunSupport.h`, `core/solver/mur/test_mur_faces.cpp`,
   `core/solver/mur/test_mur_refinement.cpp`.
+- `ogita2005AccurateSumDot`: T. Ogita, S. M. Rump and S. Oishi (2005), *Accurate Sum
+  and Dot Product*, SIAM Journal on Scientific Computing 26(6), 1955–1988,
+  [doi:10.1137/030601818](https://doi.org/10.1137/030601818). Cited in
+  `opt-in/diagnostics/test_compensated_sums.cpp`.
 - `oskooi2010meep`: A. F. Oskooi, D. Roundy, M. Ibanescu, P. Bermel, J. D.
   Joannopoulos and S. G. Johnson (2010), *Meep: A flexible free-software package
   for electromagnetic simulations by the FDTD method*, Computer Physics
   Communications 181, 687–702,
   [doi:10.1016/j.cpc.2009.11.008](https://doi.org/10.1016/j.cpc.2009.11.008).
   Cited in `core/solver/mur/test_open_beam.cpp`, `opt-in/diagnostics/test_probe_full.cpp`,
-  `src/MaxwellSolvers/HaloOrder.cpp`.
+  `test_spectral_flux.cpp`, `src/MaxwellSolvers/HaloOrder.cpp`.
 - `ryu2016potentialfdtd`: C. J. Ryu, A. Y. Liu, W. E. I. Sha and W. C. Chew
   (2016), *Finite-Difference Time-Domain Simulation of the Maxwell–Schrödinger
   System*, IEEE Journal on Multiscale and Multiphysics Computational Techniques
   1, 40–47, [doi:10.1109/JMMCT.2016.2605378](https://doi.org/10.1109/JMMCT.2016.2605378).
   Cited in `src/MaxwellSolvers/OuterLayerOracles.h`, `core/material/OwnerOracles.h`,
-  `apps/planar-interface/InterfaceOracles.h`, `opt-in/diagnostics/test_probe_full.cpp`
-  and six files of `core/solver`.
+  `apps/planar-interface/InterfaceOracles.h`, `opt-in/diagnostics/test_probe_full.cpp`,
+  `test_spectral_flux.cpp` and six files of `core/solver`.
 - `sakkaplangkul2021YeeDispersiveMedia`: P. Sakkaplangkul and V. A. Bokil
   (2021), *Convergence Analysis of Yee-FDTD Schemes for 3D Maxwell's Equations
   in Linear Dispersive Media*, International Journal of Numerical Analysis and
