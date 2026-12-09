@@ -101,7 +101,9 @@
   calc.exp(calc.pow(kz * sigma / gamma-beam, 2)) - 1
 }
 // Runs.
-#let main-runs = levels.map(p => gaps.map(a => (case: "E25", gap: a, p: p, size: "standard", sigma: sigma-perp))).flatten()
+#let finest-level-gaps = (3, 8) // the gaps of the main case on the finest level
+#let gaps-of-level(p) = if p == levels.last() { finest-level-gaps } else { gaps }
+#let main-runs = levels.map(p => gaps-of-level(p).map(a => (case: "E25", gap: a, p: p, size: "standard", sigma: sigma-perp))).flatten()
 // A control run (gap: none) measures at the places of each gap in gaps.
 #let control-runs = control-levels.map(p => (case: "E25-C", gap: none, gaps: gaps, p: p, size: "standard", sigma: sigma-perp))
 #let other-runs = (
@@ -423,13 +425,16 @@ E25 has four cases: the main case, its control without the dielectric, and two c
     align: left,
     stroke: 0.4pt,
     table.header([Case], [Differs from E25 in], [Purpose]),
-    [E25], [], [main case: four gaps on each level],
+    [E25], [], [main case: the four gaps on $p <= #levels.at(-2)$, the gaps #finest-level-gaps.map(str).join(" and ") mm on $p = #levels.last()$],
     [E25-C], [$epsilon_r = 1$ in every cell], [control: radiation of the mesh without the dielectric. One run per level $p <= 6$ serves all gaps],
     [E25-L], [the large box (@E25-box)], [box-size case: $a = 2$ and 8 mm on $p = 2$],
     [E25-W], [$sigma_perp = #sigma-perp-wide$ mm], [bunch-width case: $a = #wide-gap$ mm on $p = 2$],
   ),
   caption: [The cases of E25.],
 ) <E25-cases>
+
+On $p = #levels.last()$ the main case has the gap 3 mm of the report (@E25-report-focus) and the gap 8 mm, where the dispersion of the mesh changes the decay through the vacuum most (@E25-expected).
+The gaps 2 and 5 mm end at $p = #levels.at(-2)$.
 
 A control run has the box, the mesh, the time step and the bunch of the main runs of its level.
 It measures E25.meas01 to E25.meas03 for each gap $a$ at the places of that gap, and E25.meas08.
@@ -819,7 +824,7 @@ The analysis judges every measured number on its own, also where it matches a pr
     [As in E24 (@E24-expected). The Mur faces reflect a field that decays along their normal, and a wave that meets them nearly parallel, almost completely (@E25-box).],
 
     [$theta$ (meas07)], [Larger than $theta^"ref"$. The difference falls at second order.], [Dispersion of the Standard stencil in the dielectric.],
-    [$P_"D" (a)\/P_"D" (2 "mm")$],
+    [$P_"D" (a)\/P_"D" (3 "mm")$],
     [Follows the reference ratio. The difference falls at second order at the frequencies without radiation of the bunch on the mesh, up to the difference of the box errors of the two gaps.],
     [The dispersion of the mesh changes the decay of each wave in the vacuum by an amount that grows with $a$.],
 
@@ -950,7 +955,7 @@ It is not defined if one of the two errors is zero, and the tables then say so.
 - *Energy (E25.meas01 to E25.meas03).* $P_"D"$ and $P_"W"$ of each level as markers at the four $f_m$, over the reference curve from 1 to 40 GHz, on logarithmic axes as the middle panel of `spectra.png` of `chdr_1d.py`, for each gap. A table with the relative errors and the observed orders of $P_"D"$ and $P_"W"$.
   $P_"U"$, $P_"side"$ and $P_"D"$ of E25-C relative to $P_"D"$ of E25. The remainder of @E25-balance relative to $P_"W"$.
   The analysis does not subtract $P_"D"$ of E25-C from $P_"D"$ of E25, because the energy of the difference of two fields contains their cross term.
-- *Gaps.* $P_"D"$ against $a$ for each frequency, as markers for each level over the reference curve from 2 to 8 mm, on a logarithmic axis. $P_"D" (a)\/P_"D" (2 "mm")$ against the reference ratio, for each level and frequency.
+- *Gaps.* $P_"D"$ against $a$ for each frequency, as markers for each level over the reference curve from 2 to 8 mm, on a logarithmic axis. $P_"D" (a)\/P_"D" (3 "mm")$ against the reference ratio, for each level and frequency.
 - *Field (E25.meas04 and E25.meas05).* The errors of the probe for each level and frequency, and for each component $X$ the error $op("err")^"amp" (X) = abs(X\/X^"ref") - 1$ of the amplitude and the error $op("err")^"ph" (X) = arg(X\/X^"ref")$ of the phase, as $e_F^"amp"$ and $e_F^"ph"$ of @E24-plane-errors. The real and imaginary parts of $tilde(E)_x$, $tilde(E)_z$ and $Z_0 tilde(H)_y$ on the profile along $x$, as markers for each level, over the reference curve, with the dielectric shaded as in `field_profile.png` of `chdr_1d.py`, for each frequency and the gaps 3 and 8 mm.
 - *Wave fronts (E25.meas05).* @E25-profile-plane over $x$ and one period along $z$, for each frequency and the gaps 3 and 8 mm, on $p = 4$ and $p = 8$, beside the same image of the reference.
 - *Cross section (E25.meas06).* The norm of the four amplitudes of the cell $bold(i) = (i_q, j, k_0)$ of the profile $q$ along $y$,
@@ -976,7 +981,7 @@ The order follows `1d/README.md`, "Validation and comparison with the 3D solver"
 + *Field.* The profile along $x$ as in `field_profile.png`, with the markers of all levels. The real and the imaginary part show the amplitude and the phase.
 + *Spectrum.* $P_"D"$ over the reference curve as in the middle panel of `spectra.png`, one panel for each gap. This is the main result.
 + *Gap, polarization and angle.* One figure with three panels: $P_"D"$ against $a$, $T_"TE"$ and $T_"TM"$ against $k_y$, and $theta - theta^"ref"$ against $p$.
-+ *Errors.* One table with a row for each compared quantity: $P_"D"$, $P_"W"$, $tilde(vb(E))$ and $tilde(vb(H))$ of the probe, the profile along $x$, $T_"TE"$, $T_"TM"$, $theta$ at $k_y = 0$ and $P_"D" (8 "mm")\/P_"D" (2 "mm")$.
++ *Errors.* One table with a row for each compared quantity: $P_"D"$, $P_"W"$, $tilde(vb(E))$ and $tilde(vb(H))$ of the probe, the profile along $x$, $T_"TE"$, $T_"TM"$, $theta$ at $k_y = 0$ and $P_"D" (8 "mm")\/P_"D" (3 "mm")$.
   Its columns are the error on $p = 8$ and the observed order between $p = 6$ and $p = 8$, for each $f_m$.
   For the profile along $x$ and for $T_"TE"$ and $T_"TM"$ the table gives the largest error over $x$ or $k_y$.
 + *Limits.* One table of what limits these errors: $P_"D"$ of E25-C, $P_"U"$ and $P_"side"$ relative to $P_"D"$, the changes in E25-L and E25-W, the remainder of @E25-balance, the largest $r_max$ of $G$ and $Gamma$ during the gates, and the largest $Delta_g$.
