@@ -86,6 +86,16 @@ that one solve with either source keeps that state to \f$3\cdot10^{-15}\f$,
 and that the plane coefficients and \f$r_C\f$ of the continuum field are one and zero.
 It uses the `unit` label. [E24 reference check](../experiments/E24_rigid_bunch_in_vacuum/test_reference.cpp)
 
+`chdr.experiments.e25.checks` and its `mpi2` variant check that every E25 input is valid
+and has the normalized charge \f$-1\f$, that 10 inputs which each break one rule are refused,
+that the passes of the four levels have 186, 372, 557 and 743 steps, and,
+in a box smaller than those of E25 on 2 cells per millimeter,
+that exactly the cells below the dielectric interface have \f$\varepsilon_r = 2.13\f$
+(and none in the control), that the source has no mean along z in any column and no
+\f$J_x\f$ or \f$J_y\f$, and that \f$\rho\f$ and \f$J_z\f$ of three cells equal E25.typ,
+Eq. (E25-amounts), to \f$10^{-12}\f$.
+It uses the `unit` label. [E25 checks](../experiments/E25_rigid_bunch_beside_planar_dielectric/test_checks.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |
