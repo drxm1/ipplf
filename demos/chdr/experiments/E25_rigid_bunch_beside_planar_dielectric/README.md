@@ -8,16 +8,36 @@ It gives every physical value in SI units: the kinetic energy, the charge, the w
 bunch, the permittivity, the gap and the number of cells per meter along x and y.
 The case E25-C has no gap, because it measures at the places of all gaps.
 
-From the project root, in the project Nix environment, build and run the checks.
+From the project root, in the project Nix environment, build the executable and run the checks.
 
 ```sh
-bash scripts/build-ippl.sh build --target test-e25-checks
+bash scripts/build-ippl.sh build --target chdr-experiment-e25 test-e25-checks
 bash scripts/build-ippl.sh test -R '^chdr\.experiments\.e25\.'
 ```
 
 `test-e25-checks` checks that every input is valid and has the normalized charge -1,
+that the energy surfaces of every measured gap lie inside the box of the input,
 that the passes of the four levels have the step counts of E25.typ,
 and, in a small box on 2 cells per millimeter, the dielectric cells, the source and the start.
 One solve of the vacuum update must keep the start in every cell outside the outermost layers
 along x and y.
 Two Gauss-Legendre rules must give the same integral of the start on the standard box.
+
+Set `exe` to the executable under the `bin/` folder of the build and `inputs` to the absolute
+path of this directory's `inputs/`. Run from a directory with space for the output.
+On the 16-core workstation use
+
+```sh
+export OMP_NUM_THREADS=16 OMP_PLACES=cores OMP_PROC_BIND=spread
+mpiexec -n 1 --map-by slot:PE=16 --bind-to core "$exe" --input "$inputs/E25-a3-p2.yaml"
+```
+
+Each input writes to a directory with the same name as the input, without the extension.
+A run has 50 passes of M steps. An input can name fewer steps with `run: {steps: N}`;
+the run then writes the gates that it completes.
+A gated value is that of one passage of the bunch, in SI units.
+
+| File | Contents |
+|---|---|
+| `energy.csv` | E25.meas01 to E25.meas03: for each gate, gap, frequency \f$f_m\f$ and quantity, the energy per trajectory length and per frequency in J/(m Hz). `dielectric` is the flux into the dielectric, `upward` the flux through the top of the closed surface, `sides` the flux through its two side surfaces, and `work` the energy that the field takes from the bunch. A control run writes the rows of each gap. |
+| `run.json` | Case, scales, bunch, steps per pass, last step, the ratio \f$h_t/h_\mathrm{max}\f$, first step and number of steps of each of the four gates (a gate is complete if the last step reaches its last solve), and the largest relative error estimate of the integrals of the start. |

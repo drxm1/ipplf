@@ -1,5 +1,6 @@
 /** @file test_checks.cpp
- * @brief Checks of the E25 inputs, the time step, the material, the source and the start.
+ * @brief Checks of the E25 inputs, the time step, the places of the energy measurements, the
+ * material, the source and the start.
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The source checks use a box that is smaller than
  * the boxes of E25.typ, with the level p = 2 and the gap 2 mm.
@@ -21,6 +22,7 @@
 #include <vector>
 
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Bunch.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
 
@@ -67,7 +69,8 @@ namespace {
 
     /** @brief Every input of the folder passes validateInput() and has the scales of E25.typ.
      * @details The folder holds one input for each run of the table of the runs of E25.typ.
-     * The bunch of every input must have the normalized charge \f$-1\f$.
+     * The bunch of every input must have the normalized charge \f$-1\f$, and the energy
+     * measurements of every gap that the run measures must fit into its box.
      */
     void checkInputs() {
         int count = 0;
@@ -75,6 +78,9 @@ namespace {
             const auto plan = validateInput(input::readRunInput(entry.path().string()));
             expectBelow(plan.bunch_m.charge_m + 1.0, 1e-15,
                         "normalized charge of " + entry.path().filename().string());
+            for (double gap : measuredGaps(plan))
+                requireEnergyPlaces(energyPlaces(plan, gap),
+                                    makeGrid(plan.level_m, plan.case_m.box_m).cells_m);
             ++count;
         }
         expectBelow(count - 20, 0.0, "number of inputs");
@@ -105,10 +111,8 @@ namespace {
         return request;
     }
 
-    /** @brief validateInput() refuses 10 inputs that each break one rule of E25.typ, and
-     * requireExactlyZeroCopies() refuses a bunch whose omitted copies reach the box.
-     */
-    void checkRefusals() {
+    /// validateInput() refuses 10 inputs that each break one rule of E25.typ.
+    void checkInputRefusals() {
         const std::vector<std::array<std::string, 2>> changes{
             {"case: E25", "case: E26"},
             {"length_m: 1.0e-3", "length_m: 2.0e-3"},
@@ -126,6 +130,12 @@ namespace {
                     validateInput(changedInput(from, to));
                 },
                 "the input with " + to);
+    }
+
+    /** @brief requireExactlyZeroCopies() refuses a bunch whose omitted copies reach the box, and
+     * requireEnergyPlaces() refuses side surfaces whose probes reach the outermost cell rows.
+     */
+    void checkBoxRefusals() {
         auto bunch     = smallPlan().bunch_m;
         bunch.sigmaZ_m = 15.0;
         expectRefusal(
@@ -133,6 +143,14 @@ namespace {
                 requireExactlyZeroCopies(bunch, 0.2);
             },
             "a bunch of 15 mm");
+        auto plan                = smallPlan();
+        plan.case_m.box_m.side_m = 4.5;
+        expectRefusal(
+            [&] {
+                requireEnergyPlaces(energyPlaces(plan, 2.0),
+                                    makeGrid(plan.level_m, plan.case_m.box_m).cells_m);
+            },
+            "side surfaces half a millimeter inside the Mur faces");
     }
 
     /// Zero potentials. Loading them fixes the time step, which the amounts copy.
@@ -531,7 +549,8 @@ int main(int argc, char** argv) {
     try {
         checkStepsPerPass();
         checkInputs();
-        checkRefusals();
+        checkInputRefusals();
+        checkBoxRefusals();
         checkMaterials();
         checkSource();
         checkGaussRule();

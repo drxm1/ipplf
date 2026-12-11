@@ -1,6 +1,9 @@
+add_executable(chdr-experiment-e25 run_experiment.cpp)
+target_link_libraries(chdr-experiment-e25 PRIVATE chdr-application chdr-diagnostics)
+
 if(BUILD_TESTING)
   add_executable(test-e25-checks test_checks.cpp)
-  target_link_libraries(test-e25-checks PRIVATE chdr-application)
+  target_link_libraries(test-e25-checks PRIVATE chdr-application chdr-diagnostics)
   target_compile_definitions(test-e25-checks
                              PRIVATE E25_INPUT_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/inputs")
   add_test(NAME chdr.experiments.e25.checks COMMAND test-e25-checks)
