@@ -22,6 +22,8 @@ and, in a small box on 2 cells per millimeter, the dielectric cells, the source 
 One solve of the vacuum update must keep the start in every cell outside the outermost layers
 along x and y.
 Two Gauss-Legendre rules must give the same integral of the start on the standard box.
+With the dielectric, the gauge residual and the residual of Gauss's law of E25.meas08 must satisfy
+\f$\Gamma^{1/2} = -(G^1 - G^0)/h_t\f$ after one solve.
 
 Set `exe` to the executable under the `bin/` folder of the build and `inputs` to the absolute
 path of this directory's `inputs/`. Run from a directory with space for the output.
@@ -40,4 +42,5 @@ A gated value is that of one passage of the bunch, in SI units.
 | File | Contents |
 |---|---|
 | `energy.csv` | E25.meas01 to E25.meas03: for each gate, gap, frequency \f$f_m\f$ and quantity, the energy per trajectory length and per frequency in J/(m Hz). `dielectric` is the flux into the dielectric, `upward` the flux through the top of the closed surface, `sides` the flux through its two side surfaces, and `work` the energy that the field takes from the bunch. A control run writes the rows of each gap. |
+| `residuals.csv` | E25.meas08: at step 0 and after every pass, \f$r_\max\f$ and \f$r_2\f$ of the continuity residual (`continuity`, not at step 0), of the gauge residual with the permittivity (`gauge`) and of Gauss's law with the permittivity (`gauss`), in the cells at least two cells from every Mur face. The column `time` is the time of the residual. |
 | `run.json` | Case, scales, bunch, steps per pass, last step, the ratio \f$h_t/h_\mathrm{max}\f$, first step and number of steps of each of the four gates (a gate is complete if the last step reaches its last solve), and the largest relative error estimate of the integrals of the start. |

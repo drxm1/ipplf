@@ -8,6 +8,7 @@
 #include <memory>
 #include <mpi.h>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "core/input/Application.h"
@@ -16,29 +17,35 @@
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Gates.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Output.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
 
 namespace chdr::experiments::e25 {
-    /** @brief The gated measurements of one run and their files.
+    /** @brief The measurements of one run and their files.
      * @details The probes of a gate are constructed at its first solve and released after its
-     * last solve, so only the probes of one gate hold memory. All ranks observe every solve in
-     * the same order.
+     * last solve, so only the probes of one gate hold memory. The residuals of E25.meas08 are
+     * evaluated at step 0 and after every solve that is a multiple of M. All ranks observe
+     * every solve in the same order.
      */
     class Observation {
     public:
-        Observation(Solver& solver, const RunPlan& plan, int stepsPerPass, long long lastSolve,
+        Observation(Solver& solver, const material::MaterialOwner& owner, SourceWriter writer,
+                    const RunPlan& plan, int stepsPerPass, long long lastSolve,
                     const input::ChdrYamlRunInput& request)
             : plan_m(plan)
             , units_m(request.units_m)
             , stepsPerPass_m(stepsPerPass)
             , lastSolve_m(lastSolve)
             , gates_m(gates(stepsPerPass))
+            , residuals_m(solver, owner, std::move(writer))
             , energyTable_m(request.outputDirectory_m, "energy.csv",
                             "gate,gap_mm,m,f_Hz,quantity,J_per_m_per_Hz", communicator(solver),
-                            "E25") {}
+                            "E25")
+            , residualTable_m(request.outputDirectory_m, "residuals.csv",
+                              "step,quantity,time,r_max,r_2", communicator(solver), "E25") {}
 
-        /// Open, sample and close the gates at the completed solve of the solver.
+        /// Open, sample and close the gates and evaluate the residuals at the completed solve.
         void observe(Solver& solver) {
             const long long solve = solver.completedSolves();
             for (const auto& gate : gates_m) {
@@ -47,11 +54,18 @@ namespace chdr::experiments::e25 {
                 if (solve >= gate.firstSolve_m && solve < gate.firstSolve_m + gate.solves_m)
                     sampleGate(solver, gate, solve);
             }
+            if (solve % stepsPerPass_m == 0) {
+                e24::writeResiduals(residualTable_m, solve, residuals_m.evaluate(solver));
+                residualTable_m.flush();
+            }
             if (solve % 1000 == 0)
                 progress(solver, solve);
         }
 
-        void finish() { energyTable_m.finish(); }
+        void finish() {
+            energyTable_m.finish();
+            residualTable_m.finish();
+        }
 
     private:
         static MPI_Comm communicator(const Solver& solver) { return solver.A_n.getLayout().comm; }
@@ -92,7 +106,8 @@ namespace chdr::experiments::e25 {
         int stepsPerPass_m;
         long long lastSolve_m;
         std::array<Gate, GATE_COUNT> gates_m;
-        RootTable energyTable_m;
+        Residuals residuals_m;
+        RootTable energyTable_m, residualTable_m;
         std::vector<std::unique_ptr<EnergyProbes>> energy_m;
         std::chrono::steady_clock::time_point begin_m = std::chrono::steady_clock::now();
     };
@@ -125,15 +140,31 @@ namespace chdr::experiments::e25 {
                                solver.A_n.getLayout().comm);
     }
 
+    /// The grid of a run, after a check that it holds the places of every measured gap.
+    simulation::ChdrCartesianGridSettings checkedGrid(const RunPlan& plan) {
+        const auto grid = makeGrid(plan.level_m, plan.case_m.box_m);
+        for (double gap : measuredGaps(plan))
+            requireEnergyPlaces(energyPlaces(plan, gap), grid.cells_m);
+        return grid;
+    }
+
+    /** @brief Write the source of the run before every solve.
+     * @details The source needs the final time step, so the start must be loaded first.
+     * @return The writer of the same source for the residuals of E25.meas08.
+     */
+    SourceWriter installSource(Simulation& simulation, const RunPlan& plan) {
+        const auto amounts = makeAmounts(simulation.solver(), plan);
+        simulation.setSourceSampler(amounts);
+        return e24::makeSourceWriter(amounts);
+    }
+
     /** @brief One run of E25.typ.
      * @details The manager sets the time step \f$L_z/(\beta M)\f$ before the start is loaded.
      * The start freezes the time step, which the source then copies.
      */
     void run(const input::ChdrYamlRunInput& request) {
         const auto plan = validateInput(request);
-        const auto grid = makeGrid(plan.level_m, plan.case_m.box_m);
-        for (double gap : measuredGaps(plan))
-            requireEnergyPlaces(energyPlaces(plan, gap), grid.cells_m);
+        const auto grid = checkedGrid(plan);
         Simulation simulation(grid, materialMap(plan),
                               solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m)));
         auto& solver = simulation.solver();
@@ -141,9 +172,10 @@ namespace chdr::experiments::e25 {
         const int stepsPerPass     = requireTimeStep(solver, plan.bunch_m.beta_m);
         const long long solves     = runSolves(request, stepsPerPass);
         const double integralError = loadStart(simulation, plan);
-        simulation.setSourceSampler(makeAmounts(solver, plan));
+        auto writer                = installSource(simulation, plan);
         output::prepareRunDirectory(request.outputDirectory_m, solver.A_n.getLayout().comm);
-        Observation observation(solver, plan, stepsPerPass, solves, request);
+        Observation observation(solver, simulation.material(), std::move(writer), plan,
+                                stepsPerPass, solves, request);
         simulation.advance(static_cast<int>(solves),
                            [&](long long, Solver& state, const material::MaterialOwner&) {
                                observation.observe(state);

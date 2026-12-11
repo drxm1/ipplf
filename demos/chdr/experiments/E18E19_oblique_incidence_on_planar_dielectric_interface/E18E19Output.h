@@ -73,7 +73,7 @@ namespace chdr::experiments::e18e19 {
          * allow one MPI sum to assemble the line. Only this line moves to host memory.
          */
         template <class Field>
-        auto ownedLine(Field& field, unsigned component) {
+        Kokkos::View<double*, Kokkos::HostSpace> ownedLine(Field& field, unsigned component) {
             const auto local     = field.getLayout().getLocalNDIndex();
             const auto global    = field.getLayout().getDomain();
             const auto view      = field.getView();
