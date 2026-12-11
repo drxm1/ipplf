@@ -1,6 +1,7 @@
 /** @file E28Output.h
  * @brief The files of E28.typ, section "saved output", that E28.meas01 and E28.meas02 need:
- * snapshot.csv, frames.bin and frames.csv, the whole box at T and the keys of run.json.
+ * snapshot.csv, frames.bin and frames.csv, the whole box at T and the keys of run.json, and
+ * the gather of a block of samples that planes.bin also uses (E28Planes.h).
  * @details Rank zero writes every file. All ranks call every function in the same order, and a
  * failure of rank zero is broadcast before any rank continues (e24::RootTable). Field values
  * are in the normalized units of the solver, places in millimeters.
@@ -37,7 +38,7 @@ namespace chdr::experiments::e28 {
 
     static_assert(std::endian::native == std::endian::little && sizeof(float) == 4
                       && std::numeric_limits<float>::is_iec559,
-                  "frames.bin is written as little-endian 32-bit IEEE 754 numbers");
+                  "frames.bin and planes.bin hold little-endian 32-bit IEEE 754 numbers");
 
     /// The compared window of E28.meas01 begins at x = -20 mm.
     inline constexpr double COMPARED_X_LOW = -20.0;
@@ -49,6 +50,8 @@ namespace chdr::experiments::e28 {
     inline constexpr double COMPARED_Z_BEYOND_END_SIGMAS = 3.0;
     /// frames.bin holds the solves that are multiples of FRAME_STRIDE p.
     inline constexpr int FRAME_STRIDE = 2;
+    /// residuals.csv holds step 0, the solves that are multiples of RESIDUAL_STRIDE p and M.
+    inline constexpr int RESIDUAL_STRIDE = 25;
     /// The levels that also save the whole box at T.
     inline constexpr std::array<int, 2> WHOLE_BOX_LEVELS{2, 4};
     /// The folder and the base name of the files of the whole box at T.
@@ -60,7 +63,8 @@ namespace chdr::experiments::e28 {
                != WHOLE_BOX_LEVELS.end();
     }
 
-    /// A component of snapshot.csv: its name, the field that holds it and its index there.
+    /// A component of snapshot.csv, frames.bin or planes.bin: its name, the field that holds it
+    /// and its index there.
     struct SampledComponent {
         const char* name_m;
         Quantity quantity_m;
@@ -75,21 +79,24 @@ namespace chdr::experiments::e28 {
     /// The components of frames.bin, \f$E_z\f$ and \f$B_y\f$, as indices of SAMPLED_COMPONENTS.
     inline constexpr std::array<int, 2> FRAME_COMPONENTS{1, 2};
 
-    /** @brief The samples of one component in the compared window: the cells
-     * \f$(i, j_0, k)\f$ with \f$i\f$ = firstX_m + a, \f$k\f$ = firstZ_m + b,
-     * \f$0 \le a <\f$ countX_m and \f$0 \le b <\f$ countZ_m.
+    /** @brief The samples of one component in a block of cells: the cells with the global
+     * indices first_m[d] + a_d along the axis d, \f$0 \le a_d <\f$ count_m[d].
      * @details lowerFaces_m are the lower faces of the box, offset_m the place of the sample in
-     * its cell in cell widths (LevelContract::positionOffset()).
+     * its cell in cell widths (LevelContract::positionOffset()). The compared window of
+     * E28.meas01 and each array of planes.bin are one cell layer thick.
      */
     struct SampleWindow {
         SampledComponent component_m;
-        int firstX_m, countX_m, layerY_m, firstZ_m, countZ_m;
+        std::array<int, 3> first_m, count_m;
         std::array<double, 3> lowerFaces_m, spacing_m, offset_m;
 
         /// The physical place of the sample with the global index along the axis d.
         double place(unsigned d, int index) const {
             return lowerFaces_m[d] + (index + 0.5 + offset_m[d]) * spacing_m[d];
         }
+
+        /// The number of samples.
+        std::size_t size() const { return std::size_t(count_m[0]) * count_m[1] * count_m[2]; }
     };
 
     /** @brief The first and the last global index whose sample place lies in [low, high].
@@ -122,12 +129,10 @@ namespace chdr::experiments::e28 {
         const auto z =
             indexRange(box.z_m[0], spacing[2], offset[2], ENTRY_Z - COMPARED_Z_BEFORE_ENTRY,
                        endZ + COMPARED_Z_BEYOND_END_SIGMAS * plan.bunch_m.sigmaZ_m);
+        const int layer = static_cast<int>(std::lround(-box.y_m[0] / spacing[1]));
         return {component,
-                x[0],
-                x[1] - x[0] + 1,
-                static_cast<int>(std::lround(-box.y_m[0] / spacing[1])),
-                z[0],
-                z[1] - z[0] + 1,
+                {x[0], layer, z[0]},
+                {x[1] - x[0] + 1, 1, z[1] - z[0] + 1},
                 {box.x_m[0], box.y_m[0], box.z_m[0]},
                 spacing,
                 {offset[0], offset[1], offset[2]}};
@@ -135,23 +140,31 @@ namespace chdr::experiments::e28 {
 
     /// Refuse a window that is empty or not inside the box.
     inline void requireInsideBox(const SampleWindow& window, const std::array<int, 3>& cells) {
-        if (window.countX_m < 1 || window.countZ_m < 1 || window.firstX_m < 0 || window.firstZ_m < 0
-            || window.layerY_m < 0 || window.firstX_m + window.countX_m > cells[0]
-            || window.firstZ_m + window.countZ_m > cells[2] || window.layerY_m >= cells[1])
-            throw std::invalid_argument("The E28 compared window must lie inside the box");
+        for (unsigned d = 0; d < 3; ++d)
+            if (window.count_m[d] < 1 || window.first_m[d] < 0
+                || window.first_m[d] + window.count_m[d] > cells[d])
+                throw std::invalid_argument("An E28 window must lie inside the box");
+    }
+
+    /// The numbers of cells of the solver's box.
+    inline std::array<int, 3> boxCells(const Solver& solver) {
+        const auto domain = solver.A_n.getLayout().getDomain();
+        return {int(domain[0].length()), int(domain[1].length()), int(domain[2].length())};
+    }
+
+    /// The cell widths of the solver's mesh.
+    inline std::array<double, 3> meshSpacing(const Solver& solver) {
+        const auto h = solver.A_n.get_mesh().getMeshSpacing();
+        return {h[0], h[1], h[2]};
     }
 
     /// The windows of SAMPLED_COMPONENTS, each checked against the box.
-    inline std::array<SampleWindow, 3> sampleWindows(Solver& solver, const RunPlan& plan) {
-        const auto domain = solver.A_n.getLayout().getDomain();
-        const std::array<int, 3> cells{int(domain[0].length()), int(domain[1].length()),
-                                       int(domain[2].length())};
-        const auto h = solver.A_n.get_mesh().getMeshSpacing();
+    inline std::array<SampleWindow, 3> sampleWindows(const Solver& solver, const RunPlan& plan) {
         std::array<SampleWindow, 3> windows;
         for (std::size_t c = 0; c < windows.size(); ++c) {
-            windows[c] = sampleWindow(plan, {h[0], h[1], h[2]}, solver.levelContract(),
+            windows[c] = sampleWindow(plan, meshSpacing(solver), solver.levelContract(),
                                       SAMPLED_COMPONENTS[c]);
-            requireInsideBox(windows[c], cells);
+            requireInsideBox(windows[c], boxCells(solver));
         }
         return windows;
     }
@@ -162,55 +175,60 @@ namespace chdr::experiments::e28 {
                                                                    : solver.electricField();
     }
 
-    /** @brief The global indices \f$[x_0, x_1)\f$ and \f$[z_0, z_1)\f$ of the window that the
-     * rank owns, as \f$\{x_0, x_1, z_0, z_1\}\f$; an empty range if it owns none or not the
-     * layer \f$j_0\f$.
+    /** @brief The global indices \f$[\mathrm{low}_d, \mathrm{high}_d)\f$ of the window that the
+     * rank owns along each axis d; empty along an axis if the rank owns none of the window.
      */
-    inline std::array<int, 4> ownedRange(const SampleWindow& window,
-                                         const ippl::NDIndex<3>& local) {
-        if (window.layerY_m < local[1].first() || window.layerY_m > local[1].last())
-            return {0, 0, 0, 0};
-        const int x0 = std::max(window.firstX_m, local[0].first());
-        const int x1 = std::min(window.firstX_m + window.countX_m, local[0].last() + 1);
-        const int z0 = std::max(window.firstZ_m, local[2].first());
-        const int z1 = std::min(window.firstZ_m + window.countZ_m, local[2].last() + 1);
-        return x0 < x1 && z0 < z1 ? std::array<int, 4>{x0, x1, z0, z1}
-                                  : std::array<int, 4>{0, 0, 0, 0};
+    using IndexRange = std::array<std::array<int, 2>, 3>;
+    inline IndexRange ownedRange(const SampleWindow& window, const ippl::NDIndex<3>& local) {
+        IndexRange range;
+        for (unsigned d = 0; d < 3; ++d)
+            range[d] = {std::max(window.first_m[d], local[d].first()),
+                        std::min(window.first_m[d] + window.count_m[d], local[d].last() + 1)};
+        return range;
     }
 
-    /// The samples of a window in host memory, in the order [a][b] with b fastest.
-    using HostWindow = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>;
+    /// True if the range is empty along one axis.
+    inline bool isEmpty(const IndexRange& range) {
+        return std::any_of(range.begin(), range.end(), [](const auto& r) {
+            return r[0] >= r[1];
+        });
+    }
+
+    /// The samples of a window in host memory, in the order [a][b][c] with c fastest.
+    using HostWindow = Kokkos::View<double***, Kokkos::LayoutRight, Kokkos::HostSpace>;
 
     /** @brief The owned samples of a window in an array of zeros, copied to the host.
-     * @details The kernel runs in the memory space of the field over the owned cells of the
+     * @details The kernel runs in the execution space of the field over the owned cells of the
      * window. The other entries stay zero, so one MPI sum assembles the window, as for the line
      * of E18E19Output.h. The return type is named, because a function with a device lambda
      * must not deduce its return type for CUDA.
      */
     inline HostWindow ownedWindow(EMFieldsType& field, const SampleWindow& window) {
         using ExecutionSpace = typename EMFieldsType::view_type::execution_space;
-        Kokkos::View<double**, Kokkos::LayoutRight, typename EMFieldsType::view_type::device_type>
-            values("E28 window samples", window.countX_m, window.countZ_m);
+        Kokkos::View<double***, Kokkos::LayoutRight, typename EMFieldsType::view_type::device_type>
+            values("E28 window samples", window.count_m[0], window.count_m[1], window.count_m[2]);
         const auto local = field.getLayout().getLocalNDIndex();
         const auto range = ownedRange(window, local);
         const auto view  = field.getView();
         const int g = field.getNghost(), c = window.component_m.component_m;
-        const int j      = window.layerY_m - local[1].first() + g;
-        const int shiftX = local[0].first() - g, shiftZ = local[2].first() - g;
-        const int firstX = window.firstX_m, firstZ = window.firstZ_m;
-        if (range[0] < range[1])
+        const Kokkos::Array<int, 3> shift{local[0].first() - g, local[1].first() - g,
+                                          local[2].first() - g},
+            first{window.first_m[0], window.first_m[1], window.first_m[2]};
+        if (!isEmpty(range))
             Kokkos::parallel_for(
                 "E28 window samples",
-                Kokkos::MDRangePolicy<ExecutionSpace, Kokkos::Rank<2>>({range[0], range[2]},
-                                                                       {range[1], range[3]}),
-                KOKKOS_LAMBDA(int i, int k) {
-                    values(i - firstX, k - firstZ) = view(i - shiftX, j, k - shiftZ)[c];
+                Kokkos::MDRangePolicy<ExecutionSpace, Kokkos::Rank<3>>(
+                    {range[0][0], range[1][0], range[2][0]},
+                    {range[0][1], range[1][1], range[2][1]}),
+                KOKKOS_LAMBDA(int i, int j, int k) {
+                    values(i - first[0], j - first[1], k - first[2]) =
+                        view(i - shift[0], j - shift[1], k - shift[2])[c];
                 });
         Kokkos::fence();
         return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, values);
     }
 
-    /** @brief The samples of a window on rank zero, in the order [a][b] with b fastest; an
+    /** @brief The samples of a window on rank zero, in the order [a][b][c] with c fastest; an
      * empty vector on the other ranks.
      * @details Every sample belongs to the owned cells of one rank, so the sum is exact.
      */
@@ -237,18 +255,54 @@ namespace chdr::experiments::e28 {
     inline void writeWindowRows(std::ofstream& file, const SampleWindow& window,
                                 const std::vector<double>& values) {
         requireFinite(values, "snapshot.csv");
-        const double y = window.place(1, window.layerY_m);
-        for (int a = 0; a < window.countX_m; ++a)
-            for (int b = 0; b < window.countZ_m; ++b)
-                file << window.component_m.name_m << ',' << window.place(0, window.firstX_m + a)
-                     << ',' << y << ',' << window.place(2, window.firstZ_m + b) << ','
-                     << values[std::size_t(a) * window.countZ_m + b] << '\n';
+        std::size_t n = 0;
+        for (int a = 0; a < window.count_m[0]; ++a)
+            for (int b = 0; b < window.count_m[1]; ++b)
+                for (int c = 0; c < window.count_m[2]; ++c)
+                    file << window.component_m.name_m << ','
+                         << window.place(0, window.first_m[0] + a) << ','
+                         << window.place(1, window.first_m[1] + b) << ','
+                         << window.place(2, window.first_m[2] + c) << ',' << values[n++] << '\n';
+    }
+
+    /** @brief Append the values to a binary file as 32-bit numbers.
+     * @details The check after the conversion refuses a value that is not finite, also one
+     * beyond the range of a 32-bit number.
+     */
+    inline void appendFloats(std::ofstream& file, const std::vector<double>& values,
+                             const std::string& name) {
+        const std::vector<float> single(values.begin(), values.end());
+        requireFinite(single, name);
+        file.write(reinterpret_cast<const char*>(single.data()),
+                   static_cast<std::streamsize>(single.size() * sizeof(float)));
+    }
+
+    /// Open a binary file on rank zero; a failure reaches every rank.
+    inline void openBinaryOnRoot(std::ofstream& file, const std::filesystem::path& path,
+                                 MPI_Comm communicator) {
+        e18e19::outputDetail::onRoot(
+            communicator,
+            [&] {
+                file.exceptions(std::ios::failbit | std::ios::badbit);
+                file.open(path, std::ios::binary);
+            },
+            "E28");
+    }
+
+    /// Close a file on rank zero; a failure reaches every rank.
+    inline void closeOnRoot(std::ofstream& file, MPI_Comm communicator) {
+        e18e19::outputDetail::onRoot(
+            communicator,
+            [&] {
+                file.close();
+            },
+            "E28");
     }
 
     /** @brief snapshot.csv: \f$E_x\f$, \f$E_z\f$ and \f$B_y\f$ of the compared window after the
      * solve M, at the time \f$t_{M-1/2} = T\f$ (E28.meas01, E28.meas02).
-     * @details The rows follow SAMPLED_COMPONENTS, then a, then b. frames.bin uses the same
-     * order.
+     * @details The rows follow SAMPLED_COMPONENTS, then the index along x, then the index along
+     * z. frames.bin uses the same order.
      */
     inline void writeSnapshot(Solver& solver, const std::array<SampleWindow, 3>& windows,
                               const std::string& directory) {
@@ -268,13 +322,24 @@ namespace chdr::experiments::e28 {
             "E28");
     }
 
+    /** @brief The time of \f$E\f$ and \f$B\f$ after the completed solve n, \f$t_{n-1/2}\f$;
+     * refuse a solver whose \f$E\f$ and \f$B\f$ have different times (LevelContract).
+     */
+    inline double commonTime(const Solver& solver) {
+        const long long step = solver.completedSolves();
+        const double time    = solver.labelTime(Quantity::Electric, step);
+        if (solver.labelTime(Quantity::Magnetic, step) != time)
+            throw std::logic_error("E28 frames and planes need E and B at the same time");
+        return time;
+    }
+
     /// The values of the components FRAME_COMPONENTS in one frame.
     using FrameValues = std::array<std::vector<double>, FRAME_COMPONENTS.size()>;
 
     /** @brief frames.bin and frames.csv: \f$E_z\f$ and \f$B_y\f$ of the compared window after
      * every solve that is a multiple of FRAME_STRIDE p (E28.typ, saved output).
      * @details frames.bin holds little-endian 32-bit IEEE 754 numbers in the order
-     * [frame][component][a][b], with the components and the samples in the order of
+     * [frame][component][i][k], with the components and the samples in the order of
      * snapshot.csv. The two components have different numbers of samples along x and z,
      * because each lies at its own place in the cell. Each frame therefore is the window of
      * \f$E_z\f$, followed by the window of \f$B_y\f$. run.json records both shapes
@@ -287,22 +352,14 @@ namespace chdr::experiments::e28 {
         FrameWriter(const std::string& directory, MPI_Comm communicator)
             : communicator_m(communicator)
             , table_m(directory, "frames.csv", "frame,step,time", communicator, "E28") {
-            e18e19::outputDetail::onRoot(
-                communicator_m,
-                [&] {
-                    binary_m.exceptions(std::ios::failbit | std::ios::badbit);
-                    binary_m.open(std::filesystem::path(directory) / "frames.bin",
-                                  std::ios::binary);
-                },
-                "E28");
+            openBinaryOnRoot(binary_m, std::filesystem::path(directory) / "frames.bin",
+                             communicator_m);
         }
 
         /// Append the frame of the completed solve of the solver.
         void write(Solver& solver, const std::array<SampleWindow, 3>& windows) {
             const long long step = solver.completedSolves();
-            const double time    = solver.labelTime(Quantity::Electric, step);
-            if (solver.labelTime(Quantity::Magnetic, step) != time)
-                throw std::logic_error("E28 frames need E and B at the same time");
+            const double time    = commonTime(solver);
             FrameValues values;
             for (std::size_t c = 0; c < values.size(); ++c) {
                 const auto& window = windows[FRAME_COMPONENTS[c]];
@@ -317,31 +374,18 @@ namespace chdr::experiments::e28 {
         int count() const { return frames_m; }
 
         void finish() {
-            e18e19::outputDetail::onRoot(
-                communicator_m,
-                [&] {
-                    binary_m.close();
-                },
-                "E28");
+            closeOnRoot(binary_m, communicator_m);
             table_m.finish();
         }
 
     private:
-        /** @brief Write the values of one frame as 32-bit numbers on rank zero and flush
-         * frames.bin.
-         * @details The check after the conversion also refuses a value beyond the range of a
-         * 32-bit number.
-         */
+        /// Write the values of one frame as 32-bit numbers on rank zero and flush frames.bin.
         void appendFrame(const FrameValues& values) {
             e18e19::outputDetail::onRoot(
                 communicator_m,
                 [&] {
-                    for (const auto& component : values) {
-                        const std::vector<float> single(component.begin(), component.end());
-                        requireFinite(single, "frames.bin");
-                        binary_m.write(reinterpret_cast<const char*>(single.data()),
-                                       static_cast<std::streamsize>(single.size() * sizeof(float)));
-                    }
+                    for (const auto& component : values)
+                        appendFloats(binary_m, component, "frames.bin");
                     binary_m.flush();
                 },
                 "E28");
@@ -433,10 +477,10 @@ namespace chdr::experiments::e28 {
         for (int index : FRAME_COMPONENTS) {
             const auto& window     = windows[index];
             const std::string path = std::string("frames/components/") + window.component_m.name_m;
-            effective[path + "/count_x"]     = window.countX_m;
-            effective[path + "/count_z"]     = window.countZ_m;
+            effective[path + "/count_x"]     = window.count_m[0];
+            effective[path + "/count_z"]     = window.count_m[2];
             effective[path + "/first_value"] = first;
-            first += window.countX_m * window.countZ_m;
+            first += static_cast<int>(window.size());
         }
         effective["frames/values_per_frame"] = first;
     }

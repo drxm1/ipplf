@@ -309,17 +309,26 @@ namespace chdr::experiments::e25 {
             .timeStep_m       = timeStep};
     }
 
-    /// Refuse a solver whose configuration differs from E25.typ, with its faces of the box.
-    inline void requireConfiguration(const Solver& solver) {
-        const auto& layout = solver.A_n.getLayout();
-        if (layout.isPeriodic(0) || layout.isPeriodic(1) || !layout.isPeriodic(2))
-            throw std::invalid_argument("E25 needs Mur faces along x and y and a periodic z");
+    /** @brief Refuse a solver whose scheme differs from solverSettings(): O1VS with
+     * \f$\alpha = 1\f$, the Standard stencil, R2 and the staggered placement, with a material.
+     * @details The residuals of E25.meas08 need this scheme, whatever the faces of the box are.
+     */
+    inline void requireScheme(const Solver& solver) {
         if (Solver::stencil() != solver::Stencil::Standard || !solver.hasMaterial()
             || solver.formulationParameters().formulation_m != solver::MaterialFormulation::O1VS
             || solver.formulationParameters().alpha_m != 1.0
             || solver.ebReconstructionConvention() != EBReconstructionConvention::R2
             || solver.spatialDiscretization() != SpatialDiscretization::Staggered)
-            throw std::invalid_argument("E25 needs O1VS, alpha 1, Standard, R2 and staggered");
+            throw std::invalid_argument(
+                "The solver must use O1VS, alpha 1, the Standard stencil, R2 and staggered");
+    }
+
+    /// Refuse a solver whose configuration differs from E25.typ, with its faces of the box.
+    inline void requireConfiguration(const Solver& solver) {
+        const auto& layout = solver.A_n.getLayout();
+        if (layout.isPeriodic(0) || layout.isPeriodic(1) || !layout.isPeriodic(2))
+            throw std::invalid_argument("E25 needs Mur faces along x and y and a periodic z");
+        requireScheme(solver);
     }
 
     /** @brief Refuse a time step that is not \f$L_z/(\beta M)\f$ with the smallest M.

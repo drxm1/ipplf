@@ -126,8 +126,16 @@ For the compared window of E28.meas01 it checks on every level the number of sam
 \f$E_x\f$, \f$E_z\f$ and \f$B_y\f$ along x and z against the bounds of E28.typ written out by
 hand, with the first and the last sample inside and their neighbors outside.
 It checks that a window beyond the box is refused,
-and that the gathered samples of each component come from its own field, layer and cells,
-also when the window extends over two ranks and when one rank owns none of it.
+and that the gathered samples of each of the six components come from its own field and cells,
+for parts of a y-layer, for a whole x-layer and for a whole z-layer,
+also when the samples extend over two ranks and when the lower or the upper rank owns none of them.
+For `planes.bin` it checks on every level, in the boxes of E28 and E28-L,
+that there are 66 arrays, each one whole cell layer of the box
+along the axis and at the lower face of E28.typ written out by hand,
+and that a layer between cell faces is refused.
+For E28.meas03 it checks cell by cell that the residuals use exactly the cells
+at least two cells from every Mur face,
+and all cells along z when z is periodic, as in E25.meas08.
 It uses the `unit` label. [E28 checks](../experiments/E28_rigid_bunch_past_dielectric_edge/test_checks.cpp)
 
 "Reference" names what the test compares the code with:

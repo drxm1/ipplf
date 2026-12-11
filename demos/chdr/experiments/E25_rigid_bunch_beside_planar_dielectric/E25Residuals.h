@@ -21,7 +21,7 @@
  * \f$(\sum S^2)^{1/2}\f$ over all ranks. e24::residualRow() forms their quotient \f$r_2\f$
  * (E24.typ, Eq. (E24-residual-metrics)), and e24::writeResiduals() writes the rows.
  * The vector components of a cell are stored on its positive faces. At the lower Mur faces
- * along x and y, the cell with the index 2 is therefore the first cell whose scalar update
+ * along an axis, the cell with the index 2 is therefore the first cell whose scalar update
  * and the vector updates of its six faces are all those of the O1VS interior, so that the
  * recurrence (E25-gauge-recurrence) of E25.typ holds there. At the upper Mur faces one cell
  * would be sufficient. E25.meas08 uses two cells at all Mur faces.
@@ -48,37 +48,49 @@ namespace chdr::experiments::e25 {
     /// The evaluated cells are at least this number of cells from every Mur face (E25.meas08).
     inline constexpr int MUR_MARGIN = 2;
 
-    /** @brief The cells of E25.meas08: global indices along x and y at least MUR_MARGIN from
-     * the first and the last cell, all cells along the periodic z.
-     * @details contains() takes the local indices of a field view, with its halo offset.
-     * offset_m converts them to global cell indices.
+    /** @brief The cells of E25.meas08: along every axis with Mur faces the global indices at
+     * least MUR_MARGIN from the first and the last cell, along a periodic axis all cells.
+     * @details In E25 the axes x and y have Mur faces and z is periodic. contains() takes the
+     * local indices of a field view, with its halo offset. offset_m converts them to global
+     * cell indices, which must lie in [low_m, high_m) along every axis.
      */
     struct InteriorCells {
-        int offsetX_m, offsetY_m, cellsX_m, cellsY_m;
-        KOKKOS_INLINE_FUNCTION bool contains(int i, int j) const {
-            const int x = i + offsetX_m, y = j + offsetY_m;
-            return x >= MUR_MARGIN && x < cellsX_m - MUR_MARGIN && y >= MUR_MARGIN
-                   && y < cellsY_m - MUR_MARGIN;
+        Kokkos::Array<int, 3> offset_m, low_m, high_m;
+        KOKKOS_INLINE_FUNCTION bool contains(int i, int j, int k) const {
+            const int index[3] = {i + offset_m[0], j + offset_m[1], k + offset_m[2]};
+            for (unsigned d = 0; d < 3; ++d)
+                if (index[d] < low_m[d] || index[d] >= high_m[d])
+                    return false;
+            return true;
         }
     };
 
     /// The interior cells of a field of the solver's layout.
     template <class Field>
     InteriorCells interiorCells(const Field& field) {
-        const auto local  = field.getLayout().getLocalNDIndex();
-        const auto domain = field.getLayout().getDomain();
-        const int ghost   = field.getNghost();
-        return {local[0].first() - ghost, local[1].first() - ghost, int(domain[0].length()),
-                int(domain[1].length())};
+        const auto& layout = field.getLayout();
+        const auto local   = layout.getLocalNDIndex();
+        const int cells[3] = {int(layout.getDomain()[0].length()),
+                              int(layout.getDomain()[1].length()),
+                              int(layout.getDomain()[2].length())};
+        InteriorCells interior;
+        for (unsigned d = 0; d < 3; ++d) {
+            const int margin     = layout.isPeriodic(d) ? 0 : MUR_MARGIN;
+            interior.offset_m[d] = local[d].first() - field.getNghost();
+            interior.low_m[d]    = margin;
+            interior.high_m[d]   = cells[d] - margin;
+        }
+        return interior;
     }
 
-    /// Refuse a mesh without interior cells of E25.meas08 along x or y.
+    /// Refuse a mesh without interior cells of E25.meas08 along an axis with Mur faces.
     template <class Field>
     void requireInteriorCells(const Field& field) {
-        const auto domain = field.getLayout().getDomain();
-        for (unsigned d = 0; d < 2; ++d)
-            if (int(domain[d].length()) <= 2 * MUR_MARGIN)
-                throw std::invalid_argument("E25.meas08 needs more than four cells along x and y");
+        const auto& layout = field.getLayout();
+        for (unsigned d = 0; d < 3; ++d)
+            if (!layout.isPeriodic(d) && int(layout.getDomain()[d].length()) <= 2 * MUR_MARGIN)
+                throw std::invalid_argument(
+                    "E25.meas08 needs more than four cells along an axis with Mur faces");
     }
 
     /// The face permittivities \f$\varepsilon_d\f$ and the cell permittivity of the O1VS update.
@@ -137,7 +149,7 @@ namespace chdr::experiments::e25 {
         const auto cells = interiorCells(field);
         return diagnostics::reduceResidual(
             field, KOKKOS_LAMBDA(int i, int j, int k) {
-                return cells.contains(i, j) ? formula(i, j, k) : Expression{};
+                return cells.contains(i, j, k) ? formula(i, j, k) : Expression{};
             });
     }
 
@@ -217,7 +229,7 @@ namespace chdr::experiments::e25 {
         Residuals(Solver& solver, const material::MaterialOwner& owner, SourceWriter writer)
             : material_m(materialViews(owner))
             , writer_m(std::move(writer)) {
-            requireConfiguration(solver);
+            requireScheme(solver);
             requireInteriorCells(solver.A_n);
             previous_m.initialize(solver.sourceField().get_mesh(),
                                   solver.sourceField().getLayout());

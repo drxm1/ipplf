@@ -569,7 +569,7 @@ namespace {
         Kokkos::parallel_reduce(
             "E25 test residual identity", solver.A_n.getFieldRangePolicy(),
             KOKKOS_LAMBDA(int i, int j, int k, double& d, double& s) {
-                if (!cells.contains(i, j))
+                if (!cells.contains(i, j, k))
                     return;
                 const auto gamma    = gauss(i, j, k);
                 const double change = (gauge(i, j, k).value_m - gaugeBefore(i, j, k)) * inverseStep;

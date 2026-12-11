@@ -229,12 +229,7 @@ namespace chdr::experiments::e28 {
         const auto& layout = solver.A_n.getLayout();
         if (layout.isPeriodic(0) || layout.isPeriodic(1) || layout.isPeriodic(2))
             throw std::invalid_argument("E28 needs Mur faces on all six sides of the box");
-        if (Solver::stencil() != solver::Stencil::Standard || !solver.hasMaterial()
-            || solver.formulationParameters().formulation_m != solver::MaterialFormulation::O1VS
-            || solver.formulationParameters().alpha_m != 1.0
-            || solver.ebReconstructionConvention() != EBReconstructionConvention::R2
-            || solver.spatialDiscretization() != SpatialDiscretization::Staggered)
-            throw std::invalid_argument("E28 needs O1VS, alpha 1, Standard, R2 and staggered");
+        e25::requireScheme(solver);
     }
 
     /** @brief Refuse a time step that is not \f$T/(M - 1/2)\f$ with the smallest M.

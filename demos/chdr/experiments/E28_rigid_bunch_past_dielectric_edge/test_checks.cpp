@@ -1,6 +1,6 @@
 /** @file test_checks.cpp
- * @brief Checks of the E28 inputs, the time step, the material, the source, the start and the
- * compared window.
+ * @brief Checks of the E28 inputs, the time step, the material, the source, the start, the
+ * compared window, the planes and the cells of the residuals.
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The material, source and start checks use a box
  * that is smaller than the box of E28.typ, with the level p = 2 and the gap 3 mm. Only the
@@ -13,14 +13,17 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
 #include <vector>
 
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h"
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Bunch.h"
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Output.h"
+#include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Planes.h"
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Setup.h"
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Start.h"
 
@@ -536,8 +539,8 @@ namespace {
      */
     void checkAxis(const SampleWindow& window, unsigned d, int count, double low, double high,
                    const std::string& name) {
-        const int first        = d == 0 ? window.firstX_m : window.firstZ_m;
-        const int actual       = d == 0 ? window.countX_m : window.countZ_m;
+        const int first        = window.first_m[d];
+        const int actual       = window.count_m[d];
         const int last         = first + actual - 1;
         const double tolerance = 1e-9 * window.spacing_m[d];
         const bool inside =
@@ -571,8 +574,9 @@ namespace {
                     std::string(SAMPLED_COMPONENTS[c].name_m) + " at p = " + std::to_string(p);
                 checkAxis(window, 0, 35 * p + faceSamples[c][0], -20.0, 15.0, name);
                 checkAxis(window, 2, 114 * p + faceSamples[c][1], 12.0, 69.0, name);
-                expectBelow(window.place(1, window.layerY_m) - 0.5 * h, 1e-12,
+                expectBelow(window.place(1, window.first_m[1]) - 0.5 * h, 1e-12,
                             "y of the window, " + name);
+                expectBelow(window.count_m[1] - 1, 0.0, "one cell layer along y, " + name);
             }
     }
 
@@ -610,18 +614,34 @@ namespace {
         Kokkos::fence();
     }
 
+    /// The value of writeIndexValues() at the sample with the global indices.
+    double indexValue(const SampledComponent& component, const std::array<int, 3>& index) {
+        const double offset = component.quantity_m == Quantity::Magnetic ? MAGNETIC_OFFSET : 0.0;
+        return offset + index[0] + 100.0 * index[1] + 1e4 * index[2] + 1e7 * component.component_m;
+    }
+
+    /// The number of values that gatherWindow() returns on this rank: all on rank zero.
+    std::size_t gatheredSize(const SampleWindow& window, MPI_Comm comm) {
+        int rank = 0;
+        MPI_Comm_rank(comm, &rank);
+        return rank == 0 ? window.size() : 0;
+    }
+
     /// The largest difference between a gathered window and its values of writeIndexValues(),
-    /// reduced over the ranks; infinity if a value is not finite.
+    /// reduced over the ranks; infinity if a value is not finite or a rank has the wrong number
+    /// of values.
     double gatheredDifference(Solver& solver, const SampleWindow& window) {
         const auto values = gatherWindow(fieldOf(solver, window), window);
-        const double offset =
-            window.component_m.quantity_m == Quantity::Magnetic ? MAGNETIC_OFFSET : 0.0;
-        double difference = 0.0;
+        const auto& count = window.count_m;
+        double difference = values.size() == gatheredSize(window, solver.A_n.getLayout().comm)
+                                ? 0.0
+                                : std::numeric_limits<double>::infinity();
         for (std::size_t n = 0; n < values.size(); ++n) {
-            const int a = int(n) / window.countZ_m, b = int(n) % window.countZ_m;
-            const double expected = offset + (window.firstX_m + a) + 100.0 * window.layerY_m
-                                    + 1e4 * (window.firstZ_m + b)
-                                    + 1e7 * window.component_m.component_m;
+            const int c = int(n) % count[2], b = int(n) / count[2] % count[1],
+                      a = int(n) / (count[2] * count[1]);
+            const std::array<int, 3> index{window.first_m[0] + a, window.first_m[1] + b,
+                                           window.first_m[2] + c};
+            const double expected = indexValue(window.component_m, index);
             difference =
                 std::max(difference, e25::finiteOrInfinity(std::abs(values[n] - expected)));
         }
@@ -630,13 +650,25 @@ namespace {
         return difference;
     }
 
+    /** @brief Four windows of the small box (24, 16 and 168 cells): part of the middle y-layer
+     * over both halves along z and in the lower half only, a whole x-layer, and a whole z-layer
+     * in the upper half; as {first, count}.
+     * @details On two ranks the box is split at the cell layer 84 along z.
+     */
+    std::array<std::array<std::array<int, 3>, 2>, 4> gatherBlocks(const std::array<int, 3>& cells) {
+        return {{{{{1, cells[1] / 2, 5}, {10, 1, 150}}},
+                 {{{1, cells[1] / 2, 5}, {10, 1, 60}}},
+                 {{{3, 0, 0}, {1, cells[1], cells[2]}}},
+                 {{{0, 0, cells[2] - 20}, {cells[0], cells[1], 1}}}}};
+    }
+
     /** @brief gatherWindow() assembles on rank zero the samples of each component from the
-     * field and the cell layer that hold it, also over the split of the box along z.
+     * field and the cells that hold it, also over the split of the box along z.
      * @details Every component of \f$E\f$ and \f$B\f$ gets a value of its global indices, its
      * component and its field (writeIndexValues()), so a wrong index, layer, component, field
-     * or rank shows. The small box has 168 cell layers along z, split at 84 on two ranks. The
-     * cells 5 to 154 along z extend over both halves; the cells 5 to 64 lie in the lower half,
-     * so that the upper rank owns none of them.
+     * or rank shows. Two of the windows of gatherBlocks() extend over both ranks; in the third
+     * the upper rank owns no sample, in the fourth the lower rank, as for the z-layers of
+     * planes.bin.
      */
     void checkWindowGather() {
         const auto plan = smallPlan();
@@ -646,19 +678,113 @@ namespace {
         auto& solver = simulation.solver();
         writeIndexValues(solver.electricField(), 0.0);
         writeIndexValues(solver.magneticField(), MAGNETIC_OFFSET);
-        SampleWindow window{};
-        window.firstX_m = 1;
-        window.countX_m = 10;
-        window.layerY_m = grid.cells_m[1] / 2;
-        window.firstZ_m = 5;
-        for (const auto& component : SAMPLED_COMPONENTS)
-            for (int countZ : {150, 60}) {
-                window.component_m = component;
-                window.countZ_m    = countZ;
+        for (const auto& [first, count] : gatherBlocks(grid.cells_m))
+            for (const auto& component : PLANE_COMPONENTS) {
+                const SampleWindow window{component, first, count, {}, {}, {}};
                 expectBelow(gatheredDifference(solver, window), 0.0,
-                            "gathered window of " + std::string(component.name_m) + ", "
-                                + std::to_string(countZ) + " cell layers");
+                            "gathered window of " + std::string(component.name_m)
+                                + " from the cell " + std::to_string(first[0]) + ", "
+                                + std::to_string(first[1]) + ", " + std::to_string(first[2]));
             }
+    }
+
+    /// The layers of planes.bin in file order, written out by hand from E28.typ: the axis across
+    /// each layer and its lower face in mm.
+    inline constexpr std::array<unsigned, 11> EXPECTED_AXES{1, 1, 1, 1, 1, 0, 0, 0, 2, 2, 2};
+    inline constexpr std::array<double, 11> EXPECTED_FACES{0, 4, 8, 16, 32, -8, -2, 1, 36, 48, 60};
+
+    /// The deviation of an array of planes.bin from one cell layer with its lower face at the
+    /// face along the axis, over the whole box along the other axes; zero if it is that layer.
+    double planeDeviation(const SampleWindow& window,
+                          const simulation::ChdrCartesianGridSettings& grid, unsigned axis,
+                          double face) {
+        double deviation =
+            std::abs(window.lowerFaces_m[axis] + window.first_m[axis] * grid.spacing_m[axis] - face)
+            + std::abs(window.count_m[axis] - 1);
+        for (unsigned d = 0; d < 3; ++d)
+            if (d != axis)
+                deviation +=
+                    std::abs(window.first_m[d]) + std::abs(window.count_m[d] - grid.cells_m[d]);
+        return deviation;
+    }
+
+    /** @brief On every level planes.bin holds the 66 arrays of E28.typ, in the box of E28 and of
+     * E28-L: for each layer of EXPECTED_AXES and EXPECTED_FACES the six components, each one
+     * whole cell layer of the box. A layer between cell faces is refused: 0.3 mm is 0.6 cell
+     * widths at p = 2.
+     */
+    void checkPlaneLayers() {
+        const LevelContract contract{EBReconstructionConvention::R2,
+                                     SpatialDiscretization::Staggered};
+        for (const char* name : {"E28", "E28-L"})
+            for (int p : LEVELS) {
+                auto plan         = smallPlan();
+                plan.case_m       = casePlan(name);
+                const auto grid   = makeGrid(p, plan.case_m.box_m);
+                const auto planes = planeArrays(grid.cells_m, grid.spacing_m, plan, contract);
+                const auto label =
+                    std::string("planes of ") + name + " at p = " + std::to_string(p);
+                expectBelow(std::abs(double(planes.size()) - 66.0), 0.0, "number of " + label);
+                for (std::size_t n = 0; n < planes.size(); ++n) {
+                    const std::size_t layer = n / PLANE_COMPONENTS.size();
+                    expectBelow(planeDeviation(planes[n].window_m, grid, EXPECTED_AXES[layer],
+                                               EXPECTED_FACES[layer]),
+                                1e-12, label);
+                }
+            }
+        expectRefusal(
+            [] {
+                layerIndex(0.0, 0.5, 0.3);
+            },
+            "a plane between cell faces");
+    }
+
+    /** @brief The number of owned cells whose membership in e25::interiorCells() differs from
+     * the cells with the global indices \f$m_d \le n_d < N_d - m_d\f$ along every axis d, with
+     * the margins \f$m_d\f$; summed over the ranks.
+     */
+    double residualCellMismatches(Solver& solver, const std::array<int, 3>& margin) {
+        auto& field       = solver.A_n;
+        const auto cells  = e25::interiorCells(field);
+        const auto local  = field.getLayout().getLocalNDIndex();
+        const auto domain = field.getLayout().getDomain();
+        const int g       = field.getNghost();
+        Kokkos::Array<int, 3> shift, low, high;
+        for (unsigned d = 0; d < 3; ++d) {
+            shift[d] = local[d].first() - g;
+            low[d]   = margin[d];
+            high[d]  = int(domain[d].length()) - margin[d];
+        }
+        double mismatches = 0.0;
+        Kokkos::parallel_reduce(
+            "E28 test residual cells", field.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k, double& sum) {
+                const int index[3] = {i + shift[0], j + shift[1], k + shift[2]};
+                bool expected      = true;
+                for (unsigned d = 0; d < 3; ++d)
+                    expected = expected && index[d] >= low[d] && index[d] < high[d];
+                sum += expected != cells.contains(i, j, k) ? 1.0 : 0.0;
+            },
+            mismatches);
+        MPI_Allreduce(MPI_IN_PLACE, &mismatches, 1, MPI_DOUBLE, MPI_SUM, field.getLayout().comm);
+        return mismatches;
+    }
+
+    /** @brief The residuals use exactly the cells at least two cells from every Mur face: in the
+     * small box with Mur faces on all six sides (E28.meas03), and all cells along z when z is
+     * periodic, as in E25.meas08; checked cell by cell.
+     */
+    void checkResidualCells() {
+        const auto plan     = smallPlan();
+        auto grid           = makeGrid(plan.level_m, plan.case_m.box_m);
+        const auto settings = e25::solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m));
+        Simulation mur(grid, materialMap(plan), settings);
+        expectBelow(residualCellMismatches(mur.solver(), {2, 2, 2}), 0.0,
+                    "residual cells with Mur faces along z");
+        grid.periodic_m[2] = true;
+        Simulation periodic(grid, materialMap(plan), settings);
+        expectBelow(residualCellMismatches(periodic.solver(), {2, 2, 0}), 0.0,
+                    "residual cells with a periodic z");
     }
 }  // namespace
 
@@ -678,6 +804,8 @@ int main(int argc, char** argv) {
         checkWindowPlaces();
         checkWindowRefusal();
         checkWindowGather();
+        checkPlaneLayers();
+        checkResidualCells();
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
         status = 1;
