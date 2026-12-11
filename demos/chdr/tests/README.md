@@ -119,6 +119,12 @@ that the 10-point and the 16-point rule give the same integral over \f$k_y\f$ of
 that one solve keeps the start to \f$10^{-12}\f$ in the vacuum cells with \f$z \le 16\f$ mm
 of a small box,
 and that the start leaves every cell of the dielectric at exactly zero.
+For the compared window of E28.meas01 it checks on every level the number of samples of
+\f$E_x\f$, \f$E_z\f$ and \f$B_y\f$ along x and z against the bounds of E28.typ written out by
+hand, with the first and the last sample inside and their neighbors outside.
+It checks that a window beyond the box is refused,
+and that the gathered samples of each component come from its own field, layer and cells,
+also when the window extends over two ranks and when one rank owns none of it.
 It uses the `unit` label. [E28 checks](../experiments/E28_rigid_bunch_past_dielectric_edge/test_checks.cpp)
 
 "Reference" names what the test compares the code with:

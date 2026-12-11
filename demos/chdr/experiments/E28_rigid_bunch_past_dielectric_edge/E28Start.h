@@ -40,26 +40,29 @@ namespace chdr::experiments::e28 {
 
     /// \f$P\f$, the spacing of the wavenumbers \f$k_z = 2\pi m/P\f$ of the start, in millimeters.
     inline constexpr double START_PERIOD = 48.0;
-    /// The window is one for \f$\lvert\zeta\rvert\f$ up to this distance, in millimeters.
-    inline constexpr double WINDOW_INNER = 18.0;
+    /// The window is one for \f$\lvert\zeta\rvert\f$ up to this multiple of \f$\sigma_z\f$.
+    inline constexpr double WINDOW_INNER_SIGMAS = 6.0;
     /// The window is zero from this \f$\lvert\zeta\rvert\f$ on, in millimeters.
     inline constexpr double WINDOW_OUTER = 24.0;
 
-    /** @brief The window \f$W(\zeta)\f$ of E28.typ, section "start".
-     * @details \f$W = 1\f$ for \f$\lvert\zeta\rvert \le\f$ WINDOW_INNER,
+    /** @brief The window \f$W(\zeta)\f$ of E28.typ, section "start", for the bunch length
+     * \f$\sigma_z\f$.
+     * @details \f$W = 1\f$ for \f$\lvert\zeta\rvert \le \zeta_\mathrm i\f$ with
+     * \f$\zeta_\mathrm i\f$ = WINDOW_INNER_SIGMAS \f$\sigma_z\f$,
      * \f$W = \cos^2(\pi(\lvert\zeta\rvert - \zeta_\mathrm i)/(2(\zeta_\mathrm o -
-     * \zeta_\mathrm i)))\f$ between WINDOW_INNER (\f$\zeta_\mathrm i\f$) and WINDOW_OUTER
-     * (\f$\zeta_\mathrm o\f$), and \f$W = 0\f$ beyond. W and its first derivative are
-     * continuous.
+     * \zeta_\mathrm i)))\f$ between \f$\zeta_\mathrm i\f$ and \f$\zeta_\mathrm o\f$ =
+     * WINDOW_OUTER, and \f$W = 0\f$ beyond. W and its first derivative are continuous.
+     * validateInput() keeps \f$\zeta_\mathrm i\f$ below \f$\zeta_\mathrm o\f$, because it
+     * demands \f$8\sigma_z \le z_\mathrm M = \zeta_\mathrm o\f$.
      */
-    inline double window(double zeta) {
-        const double distance = std::abs(zeta);
-        if (distance <= WINDOW_INNER)
+    inline double window(double zeta, double sigmaZ) {
+        const double distance = std::abs(zeta), inner = WINDOW_INNER_SIGMAS * sigmaZ;
+        if (distance <= inner)
             return 1.0;
         if (distance >= WINDOW_OUTER)
             return 0.0;
-        const double c = std::cos(Kokkos::numbers::pi * (distance - WINDOW_INNER)
-                                  / (2.0 * (WINDOW_OUTER - WINDOW_INNER)));
+        const double c =
+            std::cos(Kokkos::numbers::pi * (distance - inner) / (2.0 * (WINDOW_OUTER - inner)));
         return c * c;
     }
 
@@ -129,7 +132,7 @@ namespace chdr::experiments::e28 {
             const double c =
                 (m == 0 ? 1.0 : 2.0) * e25::sourceCoefficients(geometry, kz)[coefficient];
             for (std::size_t k = 0; k < places.size(); ++k)
-                host(m, k) = c * window(places[k] - moved)
+                host(m, k) = c * window(places[k] - moved, geometry.bunch_m.sigmaZ_m)
                              * e25::hostExp(Complex(0.0, kz * (places[k] - shift)));
         }
         Kokkos::deep_copy(factors, host);

@@ -346,7 +346,7 @@ All field values are in the normalized units of the solver. `run.json` is the sh
   [`planes.bin`, \ `planes.json`],
   [For figures and later analysis, not for a measurement: all six components of $vb(E)^(M-1\/2)$ and $vb(B)^(M-1\/2)$, each at its own place, as 32-bit floating-point numbers, for whole cell layers of the box.
     These are the layers $j$ with the lower faces $y = #plane-y.map(str).join(", ")$ mm, the layers $i$ with the lower faces $x = #plane-x.map(str).join(", ")$ mm and the layers $k$ with the lower faces $z = #plane-z.map(str).join(", ")$ mm (#rounded(plane-megabytes(levels.last()), digits: 0) MB on $p = #levels.last()$). `planes.json` lists the arrays with their shapes and places.],
-  [`field_T.pvti`], [On $p = #whole-box-levels.map(str).join(" and ")$: $vb(E)^(M-1\/2)$ and $vb(B)^(M-1\/2)$ of the whole box, written by `FieldOutput` (#whole-box-levels.map(p => rounded(whole-box-gigabytes(p), digits: 1)).join(" and ") GB).],
+  [`field_T/field_T-<M>.pvti`, \ `field_T/field_T.pvti.series`], [On $p = #whole-box-levels.map(str).join(" and ")$: $vb(E)^(M-1\/2)$ and $vb(B)^(M-1\/2)$ of the whole box, written by `FieldOutput` (#whole-box-levels.map(p => rounded(whole-box-gigabytes(p), digits: 1)).join(" and ") GB).],
   [`meep_r<r>_<input>.csv`], [Written by the Meep script: the rows of `snapshot.csv` of the run `<input>` with the values of Meep at the level $r$.],
   [`meep_r<r>_planes.h5`, \ #raw("meep_r" + str(meep-levels.first()) + "_field.h5")], [Written by the Meep script at $T$: the six field components on the same planes with their places on the grid of Meep, and for $r = #meep-levels.first()$ in the whole box.],
 )

@@ -1,5 +1,6 @@
 /** @file test_checks.cpp
- * @brief Checks of the E28 inputs, the time step, the material, the source and the start.
+ * @brief Checks of the E28 inputs, the time step, the material, the source, the start and the
+ * compared window.
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The material, source and start checks use a box
  * that is smaller than the box of E28.typ, with the level p = 2 and the gap 3 mm. Only the
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Bunch.h"
+#include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Output.h"
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Setup.h"
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Start.h"
 
@@ -329,7 +331,8 @@ namespace {
             "the source in a box periodic along z");
     }
 
-    /** @brief window() is that of E28.typ, section "start", on both sides of the bunch.
+    /** @brief window() is that of E28.typ, section "start", on both sides of the bunch, for
+     * \f$\sigma_z\f$ = 3 mm.
      * @details At \f$\lvert\zeta\rvert\f$ = 19.5, 21 and 22.5 mm the argument of the cosine is
      * \f$\pi/8\f$, \f$\pi/4\f$ and \f$3\pi/8\f$, so \f$W = (1 + \sqrt2/2)/2\f$, 1/2 and
      * \f$(1 - \sqrt2/2)/2\f$.
@@ -345,7 +348,7 @@ namespace {
                                                            {30.0, 0.0}}};
         for (const auto& [zeta, expected] : values)
             for (double side : {-1.0, 1.0})
-                expectBelow(window(side * zeta) - expected, 1e-15,
+                expectBelow(window(side * zeta, 3.0) - expected, 1e-15,
                             "window at zeta = " + std::to_string(side * zeta));
     }
 
@@ -526,6 +529,137 @@ namespace {
             expectBelow(dielectricPotentials(*slot, simulation.material()), 0.0,
                         "potentials of the start in the dielectric");
     }
+
+    /** @brief Expect count samples along the axis d, the first and the last inside
+     * [low, high] and their neighbors outside.
+     * @details "Inside" allows \f$10^{-9}\f$ cell widths, as indexRange() does.
+     */
+    void checkAxis(const SampleWindow& window, unsigned d, int count, double low, double high,
+                   const std::string& name) {
+        const int first        = d == 0 ? window.firstX_m : window.firstZ_m;
+        const int actual       = d == 0 ? window.countX_m : window.countZ_m;
+        const int last         = first + actual - 1;
+        const double tolerance = 1e-9 * window.spacing_m[d];
+        const bool inside =
+            window.place(d, first) >= low - tolerance && window.place(d, last) <= high + tolerance;
+        const bool neighborsOutside = window.place(d, first - 1) < low - tolerance
+                                      && window.place(d, last + 1) > high + tolerance;
+        if (actual != count || !inside || !neighborsOutside)
+            throw std::runtime_error("E28 window along axis " + std::to_string(d) + ", " + name);
+    }
+
+    /** @brief On every level each window holds the samples of E28.meas01, with the bounds
+     * \f$-20 \le x \le 15\f$ mm and \f$12 \le z \le 69\f$ mm of the gap 3 mm and
+     * \f$\sigma_z\f$ = 3 mm written out by hand, at \f$y = h_y/2\f$.
+     * @details Along x, \f$E_z\f$ lies on the cell centers (35p samples), \f$E_x\f$ and
+     * \f$B_y\f$ on the cell faces (35p + 1, both bounds included). Along z, \f$E_x\f$ lies on
+     * the centers (114p), \f$E_z\f$ and \f$B_y\f$ on the faces (114p + 1). The places come from
+     * the LevelContract of the staggered R2 solver.
+     */
+    void checkWindowPlaces() {
+        auto plan         = smallPlan();
+        plan.case_m.box_m = STANDARD_BOX;
+        const LevelContract contract{EBReconstructionConvention::R2,
+                                     SpatialDiscretization::Staggered};
+        const std::array<std::array<int, 2>, 3> faceSamples{{{1, 0}, {0, 1}, {1, 1}}};
+        for (int p : LEVELS)
+            for (std::size_t c = 0; c < SAMPLED_COMPONENTS.size(); ++c) {
+                const double h = 1.0 / p;
+                const auto window =
+                    sampleWindow(plan, {h, h, 0.5 * h}, contract, SAMPLED_COMPONENTS[c]);
+                const auto name =
+                    std::string(SAMPLED_COMPONENTS[c].name_m) + " at p = " + std::to_string(p);
+                checkAxis(window, 0, 35 * p + faceSamples[c][0], -20.0, 15.0, name);
+                checkAxis(window, 2, 114 * p + faceSamples[c][1], 12.0, 69.0, name);
+                expectBelow(window.place(1, window.layerY_m) - 0.5 * h, 1e-12,
+                            "y of the window, " + name);
+            }
+    }
+
+    /// requireInsideBox() refuses the window of E28.meas01 in the small box, which is too narrow.
+    void checkWindowRefusal() {
+        const auto plan = smallPlan();
+        const LevelContract contract{EBReconstructionConvention::R2,
+                                     SpatialDiscretization::Staggered};
+        const auto window = sampleWindow(plan, {0.5, 0.5, 0.25}, contract, SAMPLED_COMPONENTS[0]);
+        const auto cells  = makeGrid(plan.level_m, plan.case_m.box_m).cells_m;
+        expectRefusal(
+            [&] {
+                requireInsideBox(window, cells);
+            },
+            "a window beyond the box");
+    }
+
+    /// The offset of the test values of B against those of E.
+    inline constexpr double MAGNETIC_OFFSET = 1e8;
+
+    /// \f$i + 100j + 10^4k + 10^7c\f$ plus the offset in the component c of each owned cell,
+    /// with the global indices.
+    void writeIndexValues(EMFieldsType& field, double offset) {
+        const auto view  = field.getView();
+        const auto local = field.getLayout().getLocalNDIndex();
+        const int g = field.getNghost(), shiftX = local[0].first() - g,
+                  shiftY = local[1].first() - g, shiftZ = local[2].first() - g;
+        Kokkos::parallel_for(
+            "E28 test index values", field.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k) {
+                for (int c = 0; c < 3; ++c)
+                    view(i, j, k)[c] =
+                        offset + (i + shiftX) + 100.0 * (j + shiftY) + 1e4 * (k + shiftZ) + 1e7 * c;
+            });
+        Kokkos::fence();
+    }
+
+    /// The largest difference between a gathered window and its values of writeIndexValues(),
+    /// reduced over the ranks; infinity if a value is not finite.
+    double gatheredDifference(Solver& solver, const SampleWindow& window) {
+        const auto values = gatherWindow(fieldOf(solver, window), window);
+        const double offset =
+            window.component_m.quantity_m == Quantity::Magnetic ? MAGNETIC_OFFSET : 0.0;
+        double difference = 0.0;
+        for (std::size_t n = 0; n < values.size(); ++n) {
+            const int a = int(n) / window.countZ_m, b = int(n) % window.countZ_m;
+            const double expected = offset + (window.firstX_m + a) + 100.0 * window.layerY_m
+                                    + 1e4 * (window.firstZ_m + b)
+                                    + 1e7 * window.component_m.component_m;
+            difference =
+                std::max(difference, e25::finiteOrInfinity(std::abs(values[n] - expected)));
+        }
+        MPI_Allreduce(MPI_IN_PLACE, &difference, 1, MPI_DOUBLE, MPI_MAX,
+                      solver.A_n.getLayout().comm);
+        return difference;
+    }
+
+    /** @brief gatherWindow() assembles on rank zero the samples of each component from the
+     * field and the cell layer that hold it, also over the split of the box along z.
+     * @details Every component of \f$E\f$ and \f$B\f$ gets a value of its global indices, its
+     * component and its field (writeIndexValues()), so a wrong index, layer, component, field
+     * or rank shows. The small box has 168 cell layers along z, split at 84 on two ranks. The
+     * cells 5 to 154 along z extend over both halves; the cells 5 to 64 lie in the lower half,
+     * so that the upper rank owns none of them.
+     */
+    void checkWindowGather() {
+        const auto plan = smallPlan();
+        const auto grid = makeGrid(plan.level_m, plan.case_m.box_m);
+        Simulation simulation(grid, materialMap(plan),
+                              e25::solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m)));
+        auto& solver = simulation.solver();
+        writeIndexValues(solver.electricField(), 0.0);
+        writeIndexValues(solver.magneticField(), MAGNETIC_OFFSET);
+        SampleWindow window{};
+        window.firstX_m = 1;
+        window.countX_m = 10;
+        window.layerY_m = grid.cells_m[1] / 2;
+        window.firstZ_m = 5;
+        for (const auto& component : SAMPLED_COMPONENTS)
+            for (int countZ : {150, 60}) {
+                window.component_m = component;
+                window.countZ_m    = countZ;
+                expectBelow(gatheredDifference(solver, window), 0.0,
+                            "gathered window of " + std::string(component.name_m) + ", "
+                                + std::to_string(countZ) + " cell layers");
+            }
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -541,6 +675,9 @@ int main(int argc, char** argv) {
         checkMeanLine();
         checkStartKept();
         checkDielectricAtZero();
+        checkWindowPlaces();
+        checkWindowRefusal();
+        checkWindowGather();
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
         status = 1;
