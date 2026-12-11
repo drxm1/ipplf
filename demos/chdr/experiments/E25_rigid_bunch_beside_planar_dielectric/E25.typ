@@ -703,7 +703,9 @@ In the dielectric its wave fronts have the Cherenkov angle.
 *Purpose:* the field through the interface, from the dielectric into the vacuum below the bunch, and an image of the wave fronts of the radiation.
 
 === E25.meas06: Amplitudes of the transmitted waves, TE and TM
-The profile $q$ along $y$ is the set of all cells $(i_q, j, k_0)$ whose lower $x$-faces lie at $x = -(#profile-spacing q - 1)$ mm, for $q = 1, ..., #profile-depths.len()$, so at the depths #profile-depths.first() to #profile-depths.last() mm.
+The profile $q$ along $y$ is the set of the cells $(i_q, j, k_0)$ whose lower $x$-faces lie at $x = -(#profile-spacing q - 1)$ mm, for $q = 1, ..., #profile-depths.len()$, so at the depths #profile-depths.first() to #profile-depths.last() mm,
+without the outermost cell at each Mur face along $y$, whose potentials the Mur update sets.
+These two cells lie outside the window along $y$ below.
 For each cell $bold(i)$ of the profile `FourierProbe` gates $E_(d,bold(i)+bold(delta)_d^E)^(n-1\/2)$ and $B_(d,bold(i)+bold(delta)_d^B)^(n-1\/2)$ for $d = y, z$ at the four frequencies $f_m$.
 These are the components along $vb(e)_"tr"$ below.
 For $F = E, H$ and $d = y, z$ let $y_j^(F_d)$ and $z^(F_d)$ be the coordinates of the place of $F_(d,(i_q,j,k_0)+bold(delta)_d^F)$.

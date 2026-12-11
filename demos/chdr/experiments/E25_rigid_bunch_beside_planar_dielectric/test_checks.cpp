@@ -1,6 +1,6 @@
 /** @file test_checks.cpp
- * @brief Checks of the E25 inputs, the time step, the places of the energy measurements, the
- * material, the source, the start and the residuals of E25.meas08.
+ * @brief Checks of the E25 inputs, the time step, the places of the energy and field
+ * measurements, the material, the source, the start and the residuals of E25.meas08.
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The source checks use a box that is smaller than
  * the boxes of E25.typ, with the level p = 2 and the gap 2 mm.
@@ -23,6 +23,7 @@
 
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Bunch.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Fields.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
@@ -68,20 +69,56 @@ namespace {
         }
     }
 
+    /// Name the failed relation if `holds` is false.
+    void expectTrue(bool holds, const std::string& name) {
+        expectBelow(holds ? 0.0 : 1.0, 0.0, name);
+    }
+
+    /** @brief The field places of a main input fit into its box and lie where E25.typ puts
+     * them, in the coordinates of E25.typ.
+     * @details The probe cell has the lower corner (-1, 0, 0) mm. The first cell center of the
+     * profile along x is the first at or above -20 mm, its last the last at or below
+     * \f$a - 4\sigma_\perp\f$. The profile q along y has its lower x-faces at \f$-(3q - 1)\f$ mm.
+     */
+    void checkFieldPlaces(const RunPlan& plan, const std::array<int, 3>& cells) {
+        const auto places = fieldPlaces(plan);
+        requireFieldPlaces(places, cells);
+        const double h  = 1.0 / plan.level_m;
+        const auto face = [&](int i) {
+            return i * h + places.corner_m[0];
+        };
+        const auto& probe = places.probe_m.first_m;
+        expectBelow(face(probe[0]) + PROBE_DEPTH, 1e-12, "lower x-face of the probe");
+        expectBelow(probe[1] * h + places.corner_m[1], 1e-12, "lower y-face of the layer j_0");
+        expectBelow(probe[2] * 0.5 * h + places.corner_m[2], 1e-12, "lower z-face of k_0");
+        const double first = face(places.profileX_m.first_m[0]) + 0.5 * h;
+        const double last  = face(places.profileX_m.last_m[0]) + 0.5 * h;
+        const double end   = *plan.gap_m - PROFILE_CLEARANCE_IN_WIDTHS * plan.bunch_m.sigmaPerp_m;
+        expectTrue(first >= -PROFILE_DEPTH - 1e-12 && first - h < -PROFILE_DEPTH,
+                   "start of the profile along x");
+        expectTrue(last <= end + 1e-12 && last + h > end, "end of the profile along x");
+        for (int q = 1; q <= PROFILE_COUNT; ++q)
+            expectBelow(face(places.profilesY_m[q - 1].first_m[0]) + PROFILE_SPACING * q - 1.0,
+                        1e-12, "lower x-face of the profile " + std::to_string(q));
+    }
+
     /** @brief Every input of the folder passes validateInput() and has the scales of E25.typ.
      * @details The folder holds one input for each run of the table of the runs of E25.typ.
-     * The bunch of every input must have the normalized charge \f$-1\f$, and the energy
-     * measurements of every gap that the run measures must fit into its box.
+     * The bunch of every input must have the normalized charge \f$-1\f$, the energy
+     * measurements of every gap that the run measures must fit into its box, and so must the
+     * field measurements of a main run.
      */
     void checkInputs() {
         int count = 0;
         for (const auto& entry : std::filesystem::directory_iterator(E25_INPUT_DIRECTORY)) {
-            const auto plan = validateInput(input::readRunInput(entry.path().string()));
+            const auto plan  = validateInput(input::readRunInput(entry.path().string()));
+            const auto cells = makeGrid(plan.level_m, plan.case_m.box_m).cells_m;
             expectBelow(plan.bunch_m.charge_m + 1.0, 1e-15,
                         "normalized charge of " + entry.path().filename().string());
             for (double gap : measuredGaps(plan))
-                requireEnergyPlaces(energyPlaces(plan, gap),
-                                    makeGrid(plan.level_m, plan.case_m.box_m).cells_m);
+                requireEnergyPlaces(energyPlaces(plan, gap), cells);
+            if (plan.gap_m)
+                checkFieldPlaces(plan, cells);
             ++count;
         }
         expectBelow(count - 20, 0.0, "number of inputs");
@@ -133,8 +170,10 @@ namespace {
                 "the input with " + to);
     }
 
-    /** @brief requireExactlyZeroCopies() refuses a bunch whose omitted copies reach the box, and
-     * requireEnergyPlaces() refuses side surfaces whose probes reach the outermost cell rows.
+    /** @brief requireExactlyZeroCopies() refuses a bunch whose omitted copies reach the box,
+     * requireEnergyPlaces() refuses side surfaces whose probes reach the outermost cell rows, and
+     * requireFieldPlaces() refuses the profiles of the small box, which reach below its Mur face
+     * in the dielectric.
      */
     void checkBoxRefusals() {
         auto bunch     = smallPlan().bunch_m;
@@ -152,6 +191,12 @@ namespace {
                                     makeGrid(plan.level_m, plan.case_m.box_m).cells_m);
             },
             "side surfaces half a millimeter inside the Mur faces");
+        expectRefusal(
+            [&] {
+                requireFieldPlaces(fieldPlaces(smallPlan()),
+                                   makeGrid(plan.level_m, plan.case_m.box_m).cells_m);
+            },
+            "field probes below the Mur face in the dielectric");
     }
 
     /// Zero potentials. Loading them fixes the time step, which the amounts copy.

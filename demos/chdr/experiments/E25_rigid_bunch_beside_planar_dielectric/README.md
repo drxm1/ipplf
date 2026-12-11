@@ -17,6 +17,7 @@ bash scripts/build-ippl.sh test -R '^chdr\.experiments\.e25\.'
 
 `test-e25-checks` checks that every input is valid and has the normalized charge -1,
 that the energy surfaces of every measured gap lie inside the box of the input,
+that the field probes of a main run lie inside it at the places of E25.typ,
 that the passes of the four levels have the step counts of E25.typ,
 and, in a small box on 2 cells per millimeter, the dielectric cells, the source and the start.
 One solve of the vacuum update must keep the start in every cell outside the outermost layers
@@ -42,5 +43,9 @@ A gated value is that of one passage of the bunch, in SI units.
 | File | Contents |
 |---|---|
 | `energy.csv` | E25.meas01 to E25.meas03: for each gate, gap, frequency \f$f_m\f$ and quantity, the energy per trajectory length and per frequency in J/(m Hz). `dielectric` is the flux into the dielectric, `upward` the flux through the top of the closed surface, `sides` the flux through its two side surfaces, and `work` the energy that the field takes from the bunch. A control run writes the rows of each gap. |
+| `probe.csv` | E25.meas04: for each gate, frequency \f$f_m\f$ and component, the amplitude at the probe, the cell in the dielectric with the lower corner (-1, 0, 0) mm. `Ex`, `Ey` and `Ez` are in V s/m, `Hx`, `Hy` and `Hz` in A s/m. `x_mm`, `y_mm` and `z_mm` give the place of each sample. A control run does not write this file and the three files below. |
+| `profile_x.csv` | E25.meas05: the columns of `probe.csv` for the cells of the profile along x, from the depth 20 mm to \f$a - 4\sigma_\perp\f$, with the components `Ex`, `Ez` and `Hy`. |
+| `profiles_y.bin` | E25.meas06 and E25.meas07: the amplitudes of the 13 profiles along y at the depths 2 to 38 mm, as little-endian 64-bit floating-point numbers in the order `[gate][gap][q][m][component][j][re, im]`, with one gap and the components `Ey`, `Ez` (V s/m), `Hy` and `Hz` (A s/m). A profile holds the cells \f$j = 1, \dots, N_y - 2\f$. |
+| `profiles_y_samples.csv` | The place of each sample of `profiles_y.bin` in millimeters, in the order `[q][component][j]`, with the cell index `j` along y. |
 | `residuals.csv` | E25.meas08: at step 0 and after every pass, \f$r_\max\f$ and \f$r_2\f$ of the continuity residual (`continuity`, not at step 0), of the gauge residual with the permittivity (`gauge`) and of Gauss's law with the permittivity (`gauss`), in the cells at least two cells from every Mur face. The column `time` is the time of the residual. |
 | `run.json` | Case, scales, bunch, steps per pass, last step, the ratio \f$h_t/h_\mathrm{max}\f$, first step and number of steps of each of the four gates (a gate is complete if the last step reaches its last solve), and the largest relative error estimate of the integrals of the start. |

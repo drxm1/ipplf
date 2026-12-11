@@ -15,6 +15,7 @@
 #include "core/output/RunRecord.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Bunch.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Fields.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Gates.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Output.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h"
@@ -22,6 +23,18 @@
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
 
 namespace chdr::experiments::e25 {
+    /** @brief The files of the field measurements of a main run, or none for a control run.
+     * @details A control run has no transmitted field to compare (E25.typ, "saved output").
+     */
+    std::unique_ptr<FieldFiles> makeFieldFiles(const RunPlan& plan,
+                                               const input::ChdrYamlRunInput& request,
+                                               MPI_Comm communicator) {
+        if (!plan.gap_m)
+            return nullptr;
+        return std::make_unique<FieldFiles>(request.outputDirectory_m, fieldPlaces(plan),
+                                            request.units_m, communicator);
+    }
+
     /** @brief The measurements of one run and their files.
      * @details The probes of a gate are constructed at its first solve and released after its
      * last solve, so only the probes of one gate hold memory. The residuals of E25.meas08 are
@@ -43,7 +56,8 @@ namespace chdr::experiments::e25 {
                             "gate,gap_mm,m,f_Hz,quantity,J_per_m_per_Hz", communicator(solver),
                             "E25")
             , residualTable_m(request.outputDirectory_m, "residuals.csv",
-                              "step,quantity,time,r_max,r_2", communicator(solver), "E25") {}
+                              "step,quantity,time,r_max,r_2", communicator(solver), "E25")
+            , fieldFiles_m(makeFieldFiles(plan, request, communicator(solver))) {}
 
         /// Open, sample and close the gates and evaluate the residuals at the completed solve.
         void observe(Solver& solver) {
@@ -65,29 +79,40 @@ namespace chdr::experiments::e25 {
         void finish() {
             energyTable_m.finish();
             residualTable_m.finish();
+            if (fieldFiles_m)
+                fieldFiles_m->finish();
         }
 
     private:
         static MPI_Comm communicator(const Solver& solver) { return solver.A_n.getLayout().comm; }
 
-        /// Construct the probes of every measured gap for one gate.
+        /// Construct the probes of every measured gap for one gate, and of the field
+        /// measurements of a main run.
         void openGate(Solver& solver, const Gate& gate) {
             energy_m.clear();
             for (double gap : measuredGaps(plan_m))
                 energy_m.push_back(std::make_unique<EnergyProbes>(solver, energyPlaces(plan_m, gap),
                                                                   gate, stepsPerPass_m));
+            if (fieldFiles_m)
+                fields_m = std::make_unique<FieldProbes>(solver, fieldFiles_m->places(), gate,
+                                                         stepsPerPass_m);
         }
 
         /// Sample the probes of the gate, and write and release them after its last solve.
         void sampleGate(Solver& solver, const Gate& gate, long long solve) {
             for (auto& probes : energy_m)
                 probes->sample();
+            if (fields_m)
+                fields_m->sample();
             if (solve != gate.firstSolve_m + gate.solves_m - 1)
                 return;
             for (auto& probes : energy_m)
                 writeEnergy(energyTable_m, gate.index_m, probes->gap(), probes->finish(),
                             stepsPerPass_m, solver.getDt(), units_m);
             energy_m.clear();
+            if (fields_m)
+                fieldFiles_m->write(gate.index_m, *fields_m);
+            fields_m.reset();
         }
 
         /// Print the completed solve and the wall time since the construction on rank zero.
@@ -108,7 +133,9 @@ namespace chdr::experiments::e25 {
         std::array<Gate, GATE_COUNT> gates_m;
         Residuals residuals_m;
         RootTable energyTable_m, residualTable_m;
+        std::unique_ptr<FieldFiles> fieldFiles_m;
         std::vector<std::unique_ptr<EnergyProbes>> energy_m;
+        std::unique_ptr<FieldProbes> fields_m;
         std::chrono::steady_clock::time_point begin_m = std::chrono::steady_clock::now();
     };
 
@@ -140,11 +167,14 @@ namespace chdr::experiments::e25 {
                                solver.A_n.getLayout().comm);
     }
 
-    /// The grid of a run, after a check that it holds the places of every measured gap.
+    /// The grid of a run, after a check that it holds the places of every measured gap and the
+    /// field places of a main run.
     simulation::ChdrCartesianGridSettings checkedGrid(const RunPlan& plan) {
         const auto grid = makeGrid(plan.level_m, plan.case_m.box_m);
         for (double gap : measuredGaps(plan))
             requireEnergyPlaces(energyPlaces(plan, gap), grid.cells_m);
+        if (plan.gap_m)
+            requireFieldPlaces(fieldPlaces(plan), grid.cells_m);
         return grid;
     }
 
