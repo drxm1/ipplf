@@ -18,6 +18,7 @@ bash scripts/build-ippl.sh test -R '^chdr\.experiments\.e25\.'
 `test-e25-checks` checks that every input is valid and has the normalized charge -1,
 that the energy surfaces of every measured gap lie inside the box of the input,
 that the field probes of a main run lie inside it at the places of E25.typ,
+that exactly the five inputs that the run table of E25.typ marks save frames, each in its layer,
 that the passes of the four levels have the step counts of E25.typ,
 and, in a small box on 2 cells per millimeter, the dielectric cells, the source and the start.
 One solve of the vacuum update must keep the start in every cell outside the outermost layers
@@ -48,4 +49,7 @@ A gated value is that of one passage of the bunch, in SI units.
 | `profiles_y.bin` | E25.meas06 and E25.meas07: the amplitudes of the 13 profiles along y at the depths 2 to 38 mm, as little-endian 64-bit floating-point numbers in the order `[gate][gap][q][m][component][j][re, im]`, with one gap and the components `Ey`, `Ez` (V s/m), `Hy` and `Hz` (A s/m). A profile holds the cells \f$j = 1, \dots, N_y - 2\f$. |
 | `profiles_y_samples.csv` | The place of each sample of `profiles_y.bin` in millimeters, in the order `[q][component][j]`, with the cell index `j` along y. |
 | `residuals.csv` | E25.meas08: at step 0 and after every pass, \f$r_\max\f$ and \f$r_2\f$ of the continuity residual (`continuity`, not at step 0), of the gauge residual with the permittivity (`gauge`) and of Gauss's law with the permittivity (`gauss`), in the cells at least two cells from every Mur face. The column `time` is the time of the residual. |
-| `run.json` | Case, scales, bunch, steps per pass, last step, the ratio \f$h_t/h_\mathrm{max}\f$, first step and number of steps of each of the four gates (a gate is complete if the last step reaches its last solve), and the largest relative error estimate of the integrals of the start. |
+| `run.json` | Case, scales, bunch, steps per pass, last step, the ratio \f$h_t/h_\mathrm{max}\f$, first step and number of steps of each of the four gates (a gate is complete if the last step reaches its last solve), and the largest relative error estimate of the integrals of the start. A run with frames also has the keys of the frames under `effective.video`: the file, the layer and its index, the components, the cell counts, `frame_stride` and `frame_count`, the offset of each component from the cell center in cell widths (`component_offsets`, from the LevelContract), and the mesh coordinates of the bunch center at t = 0 in millimeters (`bunch_center_mesh_mm`), which is the point (a, 0, 0) of E25.typ. |
+| `video_xz.bin` | Only the runs `E25-a2-p4`, `E25-a8-p4`, `E25-control-p2` and `E25-control-p4`: \f$B_y\f$ on the cell layer \f$j_0\f$ (\f$0 < y < h_y\f$), as little-endian 32-bit floating-point numbers in the order `[frame][component][k][i]`, in solver units. |
+| `video_xy.bin` | Only the run `E25-a8-p2`: \f$B_x\f$ and \f$B_y\f$ on the cell layer \f$k_0\f$ (\f$0 < z < h_z\f$), in the order `[frame][component][j][i]`, otherwise as `video_xz.bin`. |
+| `video_frames.csv` | For each frame its index, the step \f$n\f$ and the time of \f$\mathbf B^{n-1/2}\f$ in solver units, the distance in millimeters that light travels. A frame is saved at step 0 and at every multiple of \f$\lfloor M/31\rfloor\f$ steps up to the end of pass 20. |

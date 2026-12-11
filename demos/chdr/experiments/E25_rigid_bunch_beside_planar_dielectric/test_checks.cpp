@@ -1,6 +1,7 @@
 /** @file test_checks.cpp
- * @brief Checks of the E25 inputs, the time step, the places of the energy and field
- * measurements, the material, the source, the start and the residuals of E25.meas08.
+ * @brief Checks of the E25 inputs, the runs with frames, the time step, the places of the
+ * energy and field measurements, the material, the source, the start and the residuals of
+ * E25.meas08.
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The source checks use a box that is smaller than
  * the boxes of E25.typ, with the level p = 2 and the gap 2 mm.
@@ -27,6 +28,7 @@
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Video.h"
 
 namespace {
     using namespace chdr;
@@ -122,6 +124,20 @@ namespace {
             ++count;
         }
         expectBelow(count - 20, 0.0, "number of inputs");
+    }
+
+    /// Exactly the five inputs that the run table of E25.typ marks save frames, in its layers.
+    void checkVideoRuns() {
+        std::vector<std::string> marked;
+        for (const auto& entry : std::filesystem::directory_iterator(E25_INPUT_DIRECTORY))
+            if (const auto layer =
+                    videoLayer(validateInput(input::readRunInput(entry.path().string()))))
+                marked.push_back(entry.path().stem().string()
+                                 + (*layer == VideoLayer::J0 ? " j_0" : " k_0"));
+        std::sort(marked.begin(), marked.end());
+        const std::vector<std::string> expected{"E25-a2-p4 j_0", "E25-a8-p2 k_0", "E25-a8-p4 j_0",
+                                                "E25-control-p2 j_0", "E25-control-p4 j_0"};
+        expectTrue(marked == expected, "inputs that save frames");
     }
 
     /// The plan of a main run of gap 2 mm on p = 2 in a small box.
@@ -661,6 +677,7 @@ int main(int argc, char** argv) {
     try {
         checkStepsPerPass();
         checkInputs();
+        checkVideoRuns();
         checkInputRefusals();
         checkBoxRefusals();
         checkMaterials();

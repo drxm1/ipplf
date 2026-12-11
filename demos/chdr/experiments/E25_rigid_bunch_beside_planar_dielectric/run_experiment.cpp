@@ -21,6 +21,7 @@
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Video.h"
 
 namespace chdr::experiments::e25 {
     /** @brief The files of the field measurements of a main run, or none for a control run.
@@ -35,11 +36,21 @@ namespace chdr::experiments::e25 {
                                             request.units_m, communicator);
     }
 
+    /// The frames of a run that the run table of E25.typ marks, or none.
+    std::unique_ptr<Video> makeVideo(Solver& solver, const RunPlan& plan,
+                                     const input::ChdrYamlRunInput& request, int stepsPerPass) {
+        const auto layer = videoLayer(plan);
+        if (!layer)
+            return nullptr;
+        return std::make_unique<Video>(solver, *layer, plan, request.outputDirectory_m,
+                                       stepsPerPass);
+    }
+
     /** @brief The measurements of one run and their files.
      * @details The probes of a gate are constructed at its first solve and released after its
      * last solve, so only the probes of one gate hold memory. The residuals of E25.meas08 are
-     * evaluated at step 0 and after every solve that is a multiple of M. All ranks observe
-     * every solve in the same order.
+     * evaluated at step 0 and after every solve that is a multiple of M. A run with a video
+     * also writes its frames. All ranks observe every solve in the same order.
      */
     class Observation {
     public:
@@ -57,9 +68,11 @@ namespace chdr::experiments::e25 {
                             "E25")
             , residualTable_m(request.outputDirectory_m, "residuals.csv",
                               "step,quantity,time,r_max,r_2", communicator(solver), "E25")
-            , fieldFiles_m(makeFieldFiles(plan, request, communicator(solver))) {}
+            , fieldFiles_m(makeFieldFiles(plan, request, communicator(solver)))
+            , video_m(makeVideo(solver, plan, request, stepsPerPass)) {}
 
-        /// Open, sample and close the gates and evaluate the residuals at the completed solve.
+        /// Open, sample and close the gates, write the frame and evaluate the residuals at the
+        /// completed solve.
         void observe(Solver& solver) {
             const long long solve = solver.completedSolves();
             for (const auto& gate : gates_m) {
@@ -68,6 +81,8 @@ namespace chdr::experiments::e25 {
                 if (solve >= gate.firstSolve_m && solve < gate.firstSolve_m + gate.solves_m)
                     sampleGate(solver, gate, solve);
             }
+            if (video_m)
+                video_m->observe(solver);
             if (solve % stepsPerPass_m == 0) {
                 e24::writeResiduals(residualTable_m, solve, residuals_m.evaluate(solver));
                 residualTable_m.flush();
@@ -81,7 +96,12 @@ namespace chdr::experiments::e25 {
             residualTable_m.finish();
             if (fieldFiles_m)
                 fieldFiles_m->finish();
+            if (video_m)
+                video_m->finish();
         }
+
+        /// The frames of the run, or none.
+        const Video* video() const { return video_m.get(); }
 
     private:
         static MPI_Comm communicator(const Solver& solver) { return solver.A_n.getLayout().comm; }
@@ -136,6 +156,7 @@ namespace chdr::experiments::e25 {
         std::unique_ptr<FieldFiles> fieldFiles_m;
         std::vector<std::unique_ptr<EnergyProbes>> energy_m;
         std::unique_ptr<FieldProbes> fields_m;
+        std::unique_ptr<Video> video_m;
         std::chrono::steady_clock::time_point begin_m = std::chrono::steady_clock::now();
     };
 
@@ -155,7 +176,8 @@ namespace chdr::experiments::e25 {
     /// Write run.json with the keys of E25.typ under `effective`, after every other file.
     void recordRun(Simulation& simulation, const input::ChdrYamlRunInput& request,
                    const simulation::ChdrCartesianGridSettings& grid, const RunPlan& plan,
-                   int stepsPerPass, long long lastSolve, double integralError) {
+                   int stepsPerPass, long long lastSolve, double integralError,
+                   const Video* video) {
         auto& solver     = simulation.solver();
         auto description = output::describeRun("chdr-experiment-e25", grid, solver,
                                                static_cast<int>(lastSolve), plan.case_m.name_m);
@@ -163,6 +185,8 @@ namespace chdr::experiments::e25 {
         auto& effective = description.effective_m;
         recordCase(effective, request.units_m, plan);
         recordPasses(effective, solver, stepsPerPass, lastSolve, integralError);
+        if (video)
+            video->record(effective["video"]);
         output::writeRunRecord(request.outputDirectory_m, request, description,
                                solver.A_n.getLayout().comm);
     }
@@ -211,7 +235,8 @@ namespace chdr::experiments::e25 {
                                observation.observe(state);
                            });
         observation.finish();
-        recordRun(simulation, request, grid, plan, stepsPerPass, solves, integralError);
+        recordRun(simulation, request, grid, plan, stepsPerPass, solves, integralError,
+                  observation.video());
     }
 }  // namespace chdr::experiments::e25
 
