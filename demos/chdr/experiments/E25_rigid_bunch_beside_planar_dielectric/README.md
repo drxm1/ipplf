@@ -53,3 +53,31 @@ A gated value is that of one passage of the bunch, in SI units.
 | `video_xz.bin` | Only the runs `E25-a2-p4`, `E25-a8-p4`, `E25-control-p2` and `E25-control-p4`: \f$B_y\f$ on the cell layer \f$j_0\f$ (\f$0 < y < h_y\f$), as little-endian 32-bit floating-point numbers in the order `[frame][component][k][i]`, in solver units. |
 | `video_xy.bin` | Only the run `E25-a8-p2`: \f$B_x\f$ and \f$B_y\f$ on the cell layer \f$k_0\f$ (\f$0 < z < h_z\f$), in the order `[frame][component][j][i]`, otherwise as `video_xz.bin`. |
 | `video_frames.csv` | For each frame its index, the step \f$n\f$ and the time of \f$\mathbf B^{n-1/2}\f$ in solver units, the distance in millimeters that light travels. A frame is saved at step 0 and at every multiple of \f$\lfloor M/31\rfloor\f$ steps up to the end of pass 20. |
+
+## Reference
+
+[`write_reference.py`](write_reference.py) writes the reference files of E25.typ into the folder
+`reference` of one main run.
+It calls [`1d/chdr_1d.py`](../../1d/chdr_1d.py) with the gap, the kinetic energy,
+the duration \f$\sigma_z/v\f$, the charge and \f$\varepsilon_r\f$ of the run,
+and reads every sample place from the files of the run.
+A field is that of one electron times the bunch factor \f$b(f_m)\f$ of E25.typ,
+and an energy of `gap_scan.csv` is that of one electron times \f$b(f_m)^2\f$.
+The two spectrum files are those of `chdr_1d.py`, for one electron in the columns `single_electron_*` and `work_check_*`.
+The frequencies \f$f_m\f$ come from `energy.csv`, so the run must have at least one complete gate.
+The script needs Python with the packages of [`1d/requirements.txt`](../../1d/requirements.txt).
+
+```sh
+python3 write_reference.py <run directory> --jobs 16
+```
+
+| File | Contents |
+|---|---|
+| `spectrum_fm.csv`, `parameters.json` | `spectrum.csv` and `parameters.json` of `chdr_1d.py` at the frequencies \f$f_m\f$. The column `single_electron_J_per_m_per_Hz` is the energy into the dielectric and `work_check_J_per_m_per_Hz` the work of the reflected field, for one electron. |
+| `spectrum_curve.csv` | `spectrum.csv` of `chdr_1d.py` at 200 frequencies from 1 to 40 GHz with equal ratios. Its `bunch_*` columns do not contain the factor of \f$\sigma_\perp\f$ in \f$b(f)\f$. |
+| `probe.csv`, `profile_x.csv` | `reconstructFields` times \f$b(f_m)\f$ at the places of the same files of the run, with their columns except `gate`. At x = 0 `reconstructFields` gives the field on the vacuum side, so `Ex` there is the normal component of \f$\varepsilon_r\tilde{\mathbf E}\f$, which is continuous. |
+| `profiles_y.bin` | The same at the places of `profiles_y_samples.csv`, as little-endian 64-bit floating-point numbers in the order `[q][m][component][j][re, im]`. |
+| `profile_x_curve.csv` | The same at 400 equally spaced values of x between the two ends of the profile along x, at the y and z of the samples of each component, with the columns `m`, `component`, `x_mm`, `y_mm`, `z_mm`, `re` and `im`. |
+| `modes.csv` | `solveMode` at \f$k_y = n k_\mathrm c/20\f$ for \f$n = 0, \dots, 30\f$ and each \f$f_m\f$: \f$k_y\f$, \f$k_z\f$ and the normal wavenumber `normal_wave` of the dielectric in 1/m (the transmitted field depends on x as \f$e^{-i\,\mathrm{normal\_wave}\,x}\f$), and the TE and TM amplitudes of the transmitted field at x = 0 along \f$\mathbf e_\mathrm{tr}\f$ of E25.meas06, times \f$b(f_m)\f$, in V s and A s. |
+| `gap_scan.csv` | `spectralRadiation` times \f$b(f_m)^2\f$ at the frequencies \f$f_m\f$ for the gaps 2 to 8 mm in steps of 0.25 mm: the energy into the dielectric and the work of the reflected field, in J/(m Hz). |
+| `reference.json` | The parameters of the reference, \f$f_m\f$, \f$b(f_m)\f$, the quadrature tolerance, and the SHA-256 of `chdr_1d.py` and of `write_reference.py`. |
