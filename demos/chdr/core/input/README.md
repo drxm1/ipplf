@@ -104,12 +104,15 @@ With scales \(L_0\) and \(\rho_0\), the conversion factors are
 t_0=\frac{L_0}{c},\qquad
 E_0=\frac{\rho_0L_0}{\varepsilon_0},\qquad
 B_0=\frac{E_0}{c},\qquad
-\phi_0=E_0L_0,\qquad A_0=B_0L_0.
+\phi_0=E_0L_0,\qquad A_0=B_0L_0,\qquad
+Q_0=\rho_0L_0^3,\qquad J_0=c\rho_0.
 \]
 
-These follow by substituting scaled variables into SI Maxwell's equations and
-the potential definitions [fitzpatrick2014ClassicalElectromagnetism,
-Eqs. (1.1), (1.3), (1.11)–(1.16); deduction]. The velocity and frequency factors
+These follow by substituting scaled variables into SI Maxwell's equations, the
+continuity equation and the potential definitions
+[fitzpatrick2014ClassicalElectromagnetism, Eqs. (1.1), (1.3), (1.7),
+(1.11)–(1.16); deduction]. A charge is the volume integral of the charge density,
+which gives \(Q_0\). The velocity and frequency factors
 are \(c\) and \(1/t_0\). Physical field energy in the linear nondispersive,
 nonmagnetic model has the factor
 \(U_0=\varepsilon_0E_0^2L_0^3\), obtained from the electric and magnetic

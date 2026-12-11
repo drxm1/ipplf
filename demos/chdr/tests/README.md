@@ -86,6 +86,22 @@ that one solve with either source keeps that state to \f$3\cdot10^{-15}\f$,
 and that the plane coefficients and \f$r_C\f$ of the continuum field are one and zero.
 It uses the `unit` label. [E24 reference check](../experiments/E24_rigid_bunch_in_vacuum/test_reference.cpp)
 
+`chdr.experiments.e25.checks` and its `mpi2` variant check that every E25 input is valid,
+has the normalized charge \f$-1\f$ and has the energy surfaces of each measured gap inside its box,
+that 10 inputs which each break one rule and side surfaces next to the Mur faces are refused,
+that the passes of the four levels have 186, 372, 557 and 743 steps, and,
+in a box smaller than those of E25 on 2 cells per millimeter,
+that exactly the cells below the dielectric interface have \f$\varepsilon_r = 2.13\f$
+(and none in the control), that the source has no mean along z in any column and no
+\f$J_x\f$ or \f$J_y\f$, and that \f$\rho\f$ and \f$J_z\f$ of three cells equal E25.typ,
+Eq. (E25-amounts), to \f$10^{-12}\f$.
+It also checks the start of E25.typ: the 16-point Gauss-Legendre rule,
+that \f$\lambda\f$ is the limit of the decaying branch for \f$\xi^2 - i\epsilon\f$,
+that the 10-point and the 16-point rule give the same integral over \f$k_y\f$ to \f$10^{-11}\f$
+on the standard box, and that one solve of the vacuum update keeps the start to \f$10^{-12}\f$
+in every cell outside the outermost layers along x and y.
+It uses the `unit` label. [E25 checks](../experiments/E25_rigid_bunch_beside_planar_dielectric/test_checks.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |
@@ -229,7 +245,7 @@ the entry as an `unavailable` placeholder. Run both with
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
 | `chdr.input.unit.serial` | `test_input.cpp` · `RunInput` (2 tests) | The reader requires `--input FILE` and refuses unknown keys, malformed step counts and schedules, invalid units, mixed selectors and broken YAML; the SI factors for 1 mm equal fixed CODATA 2022 values, and an SI duration converts to an exact number of steps. | refusal; closed-form SI factors | `unit` | 1.6 |
-| `chdr.input.runs.si` | `check_runs.py` (209) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. | self-consistency (SI run against code-unit run) | `integration` | 11.9 |
+| `chdr.input.runs.si` | `check_runs.py` (231) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. | self-consistency (SI run against code-unit run) | `integration` | 11.9 |
 
 ## `core/solver`: the potential solver
 

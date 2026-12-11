@@ -30,6 +30,7 @@ TIME = LENGTH / LIGHT_SPEED
 ELECTRIC = DENSITY * LENGTH / EPSILON
 MAGNETIC = ELECTRIC / LIGHT_SPEED
 ENERGY = EPSILON * ELECTRIC ** 2 * LENGTH ** 3
+CHARGE, CURRENT_DENSITY = DENSITY * LENGTH ** 3, DENSITY * LIGHT_SPEED
 
 
 def close(actual, expected, label):
@@ -159,7 +160,9 @@ def check_records(record, si_record, steps):
         assert item['input']['units']['system'] == item['output_factors']['system'] == system
         assert item['effective']['value_system'] == 'normalized'
     for key, factor in {'length': LENGTH, 'time': TIME, 'electric_field': ELECTRIC,
-                        'magnetic_field': MAGNETIC, 'physical_field_energy': ENERGY}.items():
+                        'magnetic_field': MAGNETIC, 'physical_field_energy': ENERGY,
+                        'charge': CHARGE, 'charge_density': DENSITY,
+                        'current_density': CURRENT_DENSITY}.items():
         close(si_record['output_factors'][key], factor, key)
 
 
