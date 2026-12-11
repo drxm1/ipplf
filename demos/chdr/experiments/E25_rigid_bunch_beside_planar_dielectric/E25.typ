@@ -359,7 +359,7 @@ The time step is $h_t = L_z\/(beta M)$, where $M$ is the smallest integer with $
 $h_"max" = (h_x^(-2) + h_y^(-2) + h_z^(-2))^(-1\/2)$ is the stability bound of the Standard stencil in the vacuum (`maxStableTimeStep()`).
 A pass, the time $L_z\/beta$ in which the bunch crosses the box once, is then exactly $M$ steps.
 The source repeats after $M$ steps, so that each $f_m$ is a whole multiple of the frequency resolution of a gate of whole passes.
-The program selects $h_t$ with `ChdrSolver::setSafetyFactor(h_t / h_max)`.
+The program gives this $h_t$ itself to `ChDRSimulationManager` (`ChdrSolverSettings::timeStep_m`), which checks it against $h_"max"$.
 The factor $h_t\/h_"max"$ is between #rounded(calc.min(..levels.map(effective-safety)), digits: 4) and #rounded(calc.max(..levels.map(effective-safety)), digits: 4) on the levels of E25, in place of #safety-factor.
 
 #figure(

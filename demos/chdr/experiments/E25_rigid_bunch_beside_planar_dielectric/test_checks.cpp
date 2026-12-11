@@ -1,6 +1,6 @@
 /** @file test_checks.cpp
  * @brief Checks of the E25 inputs, the time step, the places of the energy measurements, the
- * material, the source and the start.
+ * material, the source, the start and the residuals of E25.meas08.
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The source checks use a box that is smaller than
  * the boxes of E25.typ, with the level p = 2 and the gap 2 mm.
@@ -23,6 +23,7 @@
 
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Bunch.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
 
@@ -541,6 +542,72 @@ namespace {
                         START_ACCURACY,
                         "start after one solve, component " + std::to_string(component));
     }
+
+    /// \f$G^n\f$ of the solver's state in every owned cell, in a view with the potential's extents.
+    Kokkos::View<double***> gaugeValues(Solver& solver, const MaterialViews& material) {
+        const auto gauge = gaugeFormula(solver, material);
+        const auto view  = solver.A_n.getView();
+        Kokkos::View<double***> values("E25 test gauge", view.extent(0), view.extent(1),
+                                       view.extent(2));
+        Kokkos::parallel_for(
+            "E25 test gauge values", solver.A_n.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k) { values(i, j, k) = gauge(i, j, k).value_m; });
+        return values;
+    }
+
+    /** @brief The largest \f$\lvert\Gamma^{n-1/2} + (G^n - G^{n-1})/h_t\rvert\f$ on the cells of
+     * E25.meas08 after the solve n, relative to the largest scale of \f$\Gamma^{n-1/2}\f$ there,
+     * infinity if a value is not finite.
+     */
+    double identityDefect(Solver& solver, const MaterialViews& material,
+                          Kokkos::View<const double***> gaugeBefore) {
+        const auto gauge = gaugeFormula(solver, material);
+        const auto gauss = gaussFormula(solver.electricField(), solver.sourceField(), material);
+        const auto cells = interiorCells(solver.A_n);
+        const double inverseStep = 1.0 / solver.getDt();
+        double defect = 0.0, size = 0.0;
+        Kokkos::parallel_reduce(
+            "E25 test residual identity", solver.A_n.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k, double& d, double& s) {
+                if (!cells.contains(i, j))
+                    return;
+                const auto gamma    = gauss(i, j, k);
+                const double change = (gauge(i, j, k).value_m - gaugeBefore(i, j, k)) * inverseStep;
+                d = Kokkos::max(d, finiteOrInfinity(Kokkos::abs(gamma.value_m + change)));
+                s = Kokkos::max(s, finiteOrInfinity(gamma.scale_m));
+            },
+            Kokkos::Max<double>(defect), Kokkos::Max<double>(size));
+        MPI_Allreduce(MPI_IN_PLACE, &defect, 1, MPI_DOUBLE, MPI_MAX, solver.A_n.getLayout().comm);
+        MPI_Allreduce(MPI_IN_PLACE, &size, 1, MPI_DOUBLE, MPI_MAX, solver.A_n.getLayout().comm);
+        return defect / size;
+    }
+
+    /** @brief The gauge residual and the residual of Gauss's law of E25.meas08 satisfy
+     * \f$\Gamma^{1/2} = -(G^1 - G^0)/h_t\f$ in the small box with the dielectric.
+     * @details With R2, \f$\mathbf E^{1/2} = -(\mathbf A^1 - \mathbf A^0)/h_t - D^+\phi^{1/2}\f$.
+     * Insert it into \f$\Gamma^{1/2}\f$, and insert the scalar update
+     * \f$\chi(\phi^{3/2} - 2\phi^{1/2} + \phi^{-1/2})/h_t^2 = \sum_d D_d^-(\varepsilon_d D_d^+
+     * \phi^{1/2}) + \rho^{1/2}\f$ into \f$G^1 - G^0\f$ (deduction). The identity then holds
+     * in exact arithmetic in every cell whose scalar update is that of the O1VS interior. The
+     * vacuum start gives a nonzero \f$G^0\f$ and \f$\Gamma^{1/2}\f$ in the dielectric (E25.typ,
+     * section "Consequence for the residuals"), so the identity compares nonzero values. The
+     * check sees a wrong sign, time level, face permittivity or \f$\chi\f$ in either residual,
+     * and on two ranks a missing halo exchange. The bound \f$10^{-10}\f$ of the largest scale
+     * leaves room for the rounding of the differences of the potentials divided by \f$h_t\f$.
+     */
+    void checkResidualIdentity() {
+        const auto plan = smallPlan();
+        Simulation simulation(makeGrid(plan.level_m, plan.case_m.box_m), materialMap(plan),
+                              solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m)));
+        auto& solver = simulation.solver();
+        loadStart(simulation, plan);
+        simulation.setSourceSampler(makeAmounts(solver, plan));
+        const auto material = materialViews(simulation.material());
+        const auto before   = gaugeValues(solver, material);
+        simulation.advance(1, [](long long, Solver&, const material::MaterialOwner&) {});
+        expectBelow(identityDefect(solver, material, before), 1.0e-10,
+                    "Gamma^(1/2) + (G^1 - G^0)/h_t");
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -557,6 +624,7 @@ int main(int argc, char** argv) {
         checkCausalBranch();
         checkIntegralRules();
         checkStartKept();
+        checkResidualIdentity();
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
         status = 1;

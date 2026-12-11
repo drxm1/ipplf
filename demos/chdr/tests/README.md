@@ -100,6 +100,9 @@ that \f$\lambda\f$ is the limit of the decaying branch for \f$\xi^2 - i\epsilon\
 that the 10-point and the 16-point rule give the same integral over \f$k_y\f$ to \f$10^{-11}\f$
 on the standard box, and that one solve of the vacuum update keeps the start to \f$10^{-12}\f$
 in every cell outside the outermost layers along x and y.
+For E25.meas08 it checks that the gauge residual and the residual of Gauss's law satisfy
+\f$\Gamma^{1/2} = -(G^1 - G^0)/h_t\f$ to \f$10^{-10}\f$ of the scale of \f$\Gamma^{1/2}\f$
+in the cells of E25.meas08, with the dielectric.
 It uses the `unit` label. [E25 checks](../experiments/E25_rigid_bunch_beside_planar_dielectric/test_checks.cpp)
 
 `chdr.experiments.e28.checks` and its `mpi2` variant check that the four E28 inputs are valid,
