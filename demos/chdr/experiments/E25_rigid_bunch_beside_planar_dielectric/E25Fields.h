@@ -6,11 +6,15 @@
  * each set of cells. Divided by PASSAGE_DIVISOR, a gated transform is the amplitude of one
  * passage (E25.typ, Eq. (E25-passage)). An electric amplitude is written in V s/m, a magnetic
  * one as \f$\tilde H = \tilde B/\mu_0\f$ in A s/m. E25.meas07 needs no output of its own: its
- * fit reads the amplitudes of profiles_y.bin. The cell indices follow E25Setup.h. A place is
+ * fit reads the amplitudes of profiles_y.bin. For the comparison of \f$\varepsilon_x E_x\f$ on
+ * the interface (E25.meas05), run.json holds \f$\varepsilon_x\f$ of the sample of \f$E_x\f$
+ * there. The cell indices follow E25Setup.h. A place is
  * written in the coordinates of E25.typ, in millimeters: the mesh coordinate plus the lower
  * corner \f$(a - D, -Y, -L_z/2)\f$ of the cell (0, 0, 0).
  */
 #pragma once
+
+#include <Kokkos_Core.hpp>
 
 #include <array>
 #include <bit>
@@ -29,6 +33,8 @@
 
 #include "core/base/LevelContract.h"
 #include "core/input/UnitSystem.h"
+#include "core/material/MaterialOwner.h"
+#include "core/material/O1VSCoefficients.h"
 #include "experiments/E18E19_oblique_incidence_on_planar_dielectric_interface/E18E19Output.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Gates.h"
@@ -142,6 +148,58 @@ namespace chdr::experiments::e25 {
             inside &= insideOpenFaces(profile, cells);
         if (!inside)
             throw std::invalid_argument("The E25 field probes do not fit into the box");
+    }
+
+    /** @brief The cell of the profile along x whose sample of \f$E_x\f$ lies on the interface
+     * x = 0 (E25.meas05).
+     * @details The sample of \f$E_x\f$ of the cell i lies at the mesh coordinate
+     * \f$(i + 1/2 + \delta)/p\f$ along x, with the offset \f$\delta\f$ of the LevelContract.
+     * The interface lies at the mesh coordinate \f$-c_x\f$, with the lower corner \f$c\f$ of
+     * the mesh in the coordinates of E25.typ.
+     * @throws std::logic_error If no cell of the profile has its sample of \f$E_x\f$ there.
+     */
+    inline std::array<int, 3> interfaceSampleCell(const FieldPlaces& places,
+                                                  const LevelContract& contract, int level) {
+        const double offset = contract.positionOffset(Quantity::Electric, 0)[0];
+        const double place  = -places.corner_m[0] * level - 0.5 - offset;
+        const int i         = static_cast<int>(std::lround(place));
+        const auto& profile = places.profileX_m;
+        if (!(std::abs(place - i) <= 1e-9) || i < profile.first_m[0] || i > profile.last_m[0])
+            throw std::logic_error("No E_x sample of the E25 profile along x is on the interface");
+        return {i, profile.first_m[1], profile.first_m[2]};
+    }
+
+    /** @brief The relative permittivity \f$\varepsilon_x\f$ of O1VS at the sample of \f$E_x\f$
+     * of a cell, as the solver uses it (E25.meas05).
+     * @details O1VSOperator pairs \f$A_x\f$ of the cell i, and with it \f$E_x\f$, with the
+     * coefficient HarmonicFace<0> at the index i: the harmonic mean of the permittivities of
+     * the cells i and i + 1 [eymard2000FiniteVolume, section 7.1, Example 7.1, p. 22].
+     * MaterialOwner keeps one field of this coefficient, which the solver reads, so the value
+     * here is the value of the update. The rank that owns the cell copies it from the device,
+     * and one MPI sum gives it to every rank. Every rank must call this function with the same
+     * cell.
+     * @throws std::runtime_error If not exactly one rank owns the cell.
+     */
+    inline double facePermittivityX(const material::MaterialOwner& owner,
+                                    const std::array<int, 3>& cell) {
+        const auto coefficient = owner.derive(material::HarmonicFace<0>{});
+        const auto local       = owner.layout().getLocalNDIndex();
+        std::array<double, 2> found{0.0, 0.0};
+        bool owned = true;
+        int index[3];
+        for (unsigned d = 0; d < 3; ++d) {
+            const int ghost = (int(coefficient.extent(d)) - int(local[d].length())) / 2;
+            owned &= cell[d] >= local[d].first() && cell[d] <= local[d].last();
+            index[d] = cell[d] - local[d].first() + ghost;
+        }
+        if (owned) {
+            Kokkos::deep_copy(found[0], Kokkos::subview(coefficient, index[0], index[1], index[2]));
+            found[1] = 1.0;
+        }
+        MPI_Allreduce(MPI_IN_PLACE, found.data(), 2, MPI_DOUBLE, MPI_SUM, owner.layout().comm);
+        if (found[1] != 1.0)
+            throw std::runtime_error("Not exactly one rank owns the cell of the E25 epsilon_x");
+        return found[0];
     }
 
     /// E25.meas04: \f$E_x\f$, \f$E_y\f$, \f$E_z\f$, \f$B_x\f$, \f$B_y\f$ and \f$B_z\f$.

@@ -185,6 +185,10 @@ namespace chdr::experiments::e25 {
         auto& effective = description.effective_m;
         recordCase(effective, request.units_m, plan);
         recordPasses(effective, solver, stepsPerPass, lastSolve, integralError);
+        if (plan.gap_m)
+            effective["interface_epsilon_x"] = facePermittivityX(
+                simulation.material(),
+                interfaceSampleCell(fieldPlaces(plan), solver.levelContract(), plan.level_m));
         if (video)
             video->record(effective["video"]);
         output::writeRunRecord(request.outputDirectory_m, request, description,
@@ -200,6 +204,16 @@ namespace chdr::experiments::e25 {
         if (plan.gap_m)
             requireFieldPlaces(fieldPlaces(plan), grid.cells_m);
         return grid;
+    }
+
+    /** @brief Refuse a solver whose configuration differs from E25.typ, and a main run without
+     * a sample of \f$E_x\f$ on the interface, before the start.
+     * @details run.json records \f$\varepsilon_x\f$ of that sample after the last solve.
+     */
+    void requireSolver(const Solver& solver, const RunPlan& plan) {
+        requireConfiguration(solver);
+        if (plan.gap_m)
+            interfaceSampleCell(fieldPlaces(plan), solver.levelContract(), plan.level_m);
     }
 
     /** @brief Write the source of the run before every solve.
@@ -222,7 +236,7 @@ namespace chdr::experiments::e25 {
         Simulation simulation(grid, materialMap(plan),
                               solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m)));
         auto& solver = simulation.solver();
-        requireConfiguration(solver);
+        requireSolver(solver, plan);
         const int stepsPerPass     = requireTimeStep(solver, plan.bunch_m.beta_m);
         const long long solves     = runSolves(request, stepsPerPass);
         const double integralError = loadStart(simulation, plan);

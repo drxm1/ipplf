@@ -22,6 +22,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "core/base/LevelContract.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Bunch.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Fields.h"
@@ -104,6 +105,18 @@ namespace {
                         1e-12, "lower x-face of the profile " + std::to_string(q));
     }
 
+    /** @brief The profile along x of a main run has its sample of \f$E_x\f$ on the interface in
+     * the cell just below it, with the LevelContract of E25.typ (R2, staggered).
+     */
+    void checkInterfaceSample(const RunPlan& plan) {
+        const LevelContract contract{EBReconstructionConvention::R2,
+                                     SpatialDiscretization::Staggered};
+        const auto places = fieldPlaces(plan);
+        const auto cell   = interfaceSampleCell(places, contract, plan.level_m);
+        expectBelow((cell[0] + 1.0) / plan.level_m + places.corner_m[0], 1e-12,
+                    "upper x-face of the cell of the sample of E_x on the interface");
+    }
+
     /** @brief Every input of the folder passes validateInput() and has the scales of E25.typ.
      * @details The folder holds one input for each run of the table of the runs of E25.typ.
      * The bunch of every input must have the normalized charge \f$-1\f$, the energy
@@ -119,8 +132,10 @@ namespace {
                         "normalized charge of " + entry.path().filename().string());
             for (double gap : measuredGaps(plan))
                 requireEnergyPlaces(energyPlaces(plan, gap), cells);
-            if (plan.gap_m)
+            if (plan.gap_m) {
                 checkFieldPlaces(plan, cells);
+                checkInterfaceSample(plan);
+            }
             ++count;
         }
         expectBelow(count - 20, 0.0, "number of inputs");
@@ -248,7 +263,8 @@ namespace {
 
     /** @brief The control has the empty slab: no marked cell and one in every cell.
      * @details The interface of the gap 2 mm of the main run lies 4 mm above the lower Mur face
-     * of the small box; the main run must have the dielectric below it.
+     * of the small box; the main run must have the dielectric below it. \f$\varepsilon_x\f$ of
+     * the sample of \f$E_x\f$ on the interface is the harmonic mean of 2.13 and 1.
      */
     void checkMaterials() {
         auto plan           = smallPlan();
@@ -256,6 +272,10 @@ namespace {
         const auto settings = solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m));
         Simulation main(grid, materialMap(plan), settings);
         checkMaterial(main, interfaceMeshX(plan.case_m.box_m, *plan.gap_m), 2.13);
+        const auto sample =
+            interfaceSampleCell(fieldPlaces(plan), main.solver().levelContract(), plan.level_m);
+        expectBelow(facePermittivityX(main.material(), sample) - 2 * 2.13 / 3.13, 1e-15,
+                    "epsilon_x of the sample of E_x on the interface");
         plan.case_m.control_m = true;
         plan.epsilonR_m       = 1.0;
         plan.gap_m            = std::nullopt;

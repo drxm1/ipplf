@@ -905,6 +905,7 @@ A control run writes only `energy.csv`, `residuals.csv`, `run.json` and the file
     under `effective.passes` the keys `steps_per_pass` ($M$), `last_step` and `safety_factor` ($h_t\/h_"max"$),
     under `effective.gates` the first step and the number of steps $N$ of each gate,
     and under `effective.start` the key `integral_error`, the largest relative error estimate of the integrals of @E25-start-state.
+    Every run except a control run also has the key `effective.interface_epsilon_x`, the relative face permittivity $epsilon_(x,bold(i)+bold(delta)_x^E)$ of @eq-O1VS-epsd at the sample of $E_x$ of the profile along $x$ on the interface (E25.meas05), as the solver uses it.
   ],
 )
 
