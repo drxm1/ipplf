@@ -1,5 +1,5 @@
 /** @file test_checks.cpp
- * @brief Checks of the E25 inputs, the time step, the material and the source.
+ * @brief Checks of the E25 inputs, the time step, the material, the source and the start.
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The source checks use a box that is smaller than
  * the boxes of E25.typ, with the level p = 2 and the gap 2 mm.
@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,7 @@
 
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Bunch.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
+#include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
 
 namespace {
     using namespace chdr;
@@ -34,6 +36,18 @@ namespace {
                     << bound;
             throw std::runtime_error(message.str());
         }
+    }
+
+    /// Expect that an action throws an exception of the type Refusal.
+    template <class Refusal = std::invalid_argument, class Action>
+    void expectRefusal(Action action, const std::string& name) {
+        bool refused = false;
+        try {
+            action();
+        } catch (const Refusal&) {
+            refused = true;
+        }
+        expectBelow(refused ? 0.0 : 1.0, 0.0, "refusal of " + name);
     }
 
     /** @brief M of the four levels for 60 MeV: 186, 372, 557 and 743.
@@ -106,24 +120,19 @@ namespace {
             {"gap_m: 2.0e-3", "gap_m: 1.0e-3"},
             {"output:", "observations: {video: {enabled: true}}\noutput:"},
             {"kinetic_energy_eV: 6.0e7", "kinetic_energy_eV: -1.0"}};
-        for (const auto& [from, to] : changes) {
-            bool refused = false;
-            try {
-                validateInput(changedInput(from, to));
-            } catch (const std::invalid_argument&) {
-                refused = true;
-            }
-            expectBelow(refused ? 0.0 : 1.0, 0.0, "refusal of the input with " + to);
-        }
+        for (const auto& [from, to] : changes)
+            expectRefusal(
+                [&] {
+                    validateInput(changedInput(from, to));
+                },
+                "the input with " + to);
         auto bunch     = smallPlan().bunch_m;
         bunch.sigmaZ_m = 15.0;
-        bool refused   = false;
-        try {
-            requireExactlyZeroCopies(bunch, 0.2);
-        } catch (const std::invalid_argument&) {
-            refused = true;
-        }
-        expectBelow(refused ? 0.0 : 1.0, 0.0, "refusal of a bunch of 15 mm");
+        expectRefusal(
+            [&] {
+                requireExactlyZeroCopies(bunch, 0.2);
+            },
+            "a bunch of 15 mm");
     }
 
     /// Zero potentials. Loading them fixes the time step, which the amounts copy.
@@ -340,6 +349,180 @@ namespace {
             checkCells(solver, plan, n);
         }
     }
+
+    /** @brief The 16-point Gauss-Legendre rule integrates the powers up to 31 exactly.
+     * @details \f$\int_{-1}^1 x^k\,\mathrm dx\f$ is \f$2/(k+1)\f$ for an even k and zero for
+     * an odd k. The rule is exact up to the degree \f$2n - 1 = 31\f$ [abramowitz1964Handbook,
+     * Eq. 25.4.29]. The 2n conditions fix the n nodes and the n weights, also their signs.
+     */
+    void checkGaussRule() {
+        const GaussRule rule(GAUSS_NODES);
+        for (int power = 0; power < 2 * GAUSS_NODES; ++power) {
+            double sum = 0.0;
+            for (std::size_t q = 0; q < rule.node_m.size(); ++q)
+                sum += rule.weight_m[q] * std::pow(rule.node_m[q], power);
+            expectBelow(sum - (power % 2 == 0 ? 2.0 / (power + 1) : 0.0), 1e-14,
+                        "Gauss-Legendre integral of x^" + std::to_string(power));
+        }
+    }
+
+    /** @brief decayConstant() is the limit of the decaying branch for \f$\xi^2 - i\epsilon\f$,
+     * the causal choice of the start, and refuses \f$\xi^2 = 0\f$ and \f$\xi^2 \le -4/h^2\f$.
+     * @details The comparison evaluates \f$2\operatorname{asinh}(h\sqrt{\xi^2 - i\epsilon}/2)\f$
+     * with the principal branches of std::sqrt and std::asinh, which have a nonnegative real
+     * part, so \f$e^{-\lambda\lvert n\rvert}\f$ decays for every \f$\epsilon > 0\f$. The values
+     * of \f$\xi^2\f$ reach from the branch point to near the end \f$-4/h^2 = -16\f$ of the
+     * radiating range, and one positive value checks the decaying range.
+     */
+    void checkCausalBranch() {
+        const double h = 0.5;
+        for (double xiSquared : {-1e-4, -0.3, -3.9, -15.0, 2.0}) {
+            const std::complex<double> damped(xiSquared, -1e-12 * std::abs(xiSquared));
+            const auto expected  = 2.0 * std::asinh(0.5 * h * std::sqrt(damped));
+            const Complex lambda = decayConstant(xiSquared, h);
+            expectBelow(std::abs(std::complex<double>(lambda.real(), lambda.imag()) - expected)
+                            / std::abs(expected),
+                        1e-9, "branch of lambda at xi^2 = " + std::to_string(xiSquared));
+        }
+        for (double xiSquared : {0.0, -16.0, -20.0})
+            expectRefusal<std::domain_error>(
+                [&] {
+                    decayConstant(xiSquared, h);
+                },
+                "lambda at xi^2 = " + std::to_string(xiSquared));
+    }
+
+    /// The largest difference of two lines relative to the largest magnitude of the second,
+    /// infinity if a value is not finite.
+    double lineDifference(Kokkos::View<const Complex**, Kokkos::LayoutRight> line,
+                          Kokkos::View<const Complex**, Kokkos::LayoutRight> reference) {
+        double difference = 0.0, size = 0.0;
+        Kokkos::parallel_reduce(
+            "E25 test line difference",
+            Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {line.extent(0), line.extent(1)}),
+            KOKKOS_LAMBDA(int i, int j, double& d, double& s) {
+                d = Kokkos::max(d, finiteOrInfinity(Kokkos::abs(line(i, j) - reference(i, j))));
+                s = Kokkos::max(s, finiteOrInfinity(Kokkos::abs(reference(i, j))));
+            },
+            Kokkos::Max<double>(difference), Kokkos::Max<double>(size));
+        return difference / size;
+    }
+
+    /// \f$\Psi_m\f$ of one line with the n-point rule, and its relative error estimate.
+    double integrateLine(const StartGeometry& geometry, const TransverseSource& source, int nodes,
+                         int m, LineValues line) {
+        const GaussRule rule(nodes);
+        LineIntegral integral(geometry, source, rule);
+        const double error = integral.integrate(lineMassSquared(geometry, m));
+        Kokkos::deep_copy(line, integral.value());
+        return error;
+    }
+
+    /** @brief The 10-point and the 16-point rule give the same \f$\Psi_m\f$ to
+     * \f$10^{-11}\f$ of its largest value, on the standard box at p = 2.
+     * @details checkStartKept() cannot see the error of the integral over \f$k_y\f$ in the
+     * factor of the Green's function. The update of a node of the rule gives back its own
+     * source \f$\hat w^y(k_y)\cos(k_yy_j)w^x_i\f$, so after one solve only the error of the
+     * rule for the transform of \f$w^y\f$ remains. This check tests the accuracy instead. The two
+     * rules have other nodes and bisect other panels, so they agree only if the error control works
+     * for both. The lines are m = 1 (no branch point), m = 2 (branch point near \f$k_y = 0\f$) and
+     * m = 19. The bound is ten times START_ACCURACY, for the two error estimates and the rounding
+     * of the sums.
+     */
+    void checkIntegralRules() {
+        const auto plan = smallPlan();
+        const auto grid = makeGrid(2, STANDARD_BOX);
+        const StartGeometry geometry{grid.spacing_m,
+                                     timeStep(plan.bunch_m.beta_m, 2),
+                                     plan.bunch_m,
+                                     {grid.cells_m[0], grid.cells_m[1]},
+                                     {STANDARD_BOX.dielectric_m, STANDARD_BOX.halfY_m}};
+        const TransverseSource source(geometry);
+        for (int m : {1, 2, 19}) {
+            const std::string line = "line " + std::to_string(m);
+            LineValues coarse("coarse", grid.cells_m[0], grid.cells_m[1] / 2);
+            LineValues fine("fine", grid.cells_m[0], grid.cells_m[1] / 2);
+            expectBelow(integrateLine(geometry, source, 10, m, coarse), START_ACCURACY,
+                        "integral error of the 10-point rule, " + line);
+            expectBelow(integrateLine(geometry, source, GAUSS_NODES, m, fine), START_ACCURACY,
+                        "integral error of the 16-point rule, " + line);
+            expectBelow(lineDifference(coarse, fine), 10.0 * START_ACCURACY,
+                        "10-point against 16-point rule, " + line);
+        }
+    }
+
+    /// The plan of the control without the dielectric on p = 2 in the small box.
+    RunPlan smallControlPlan() {
+        auto plan             = smallPlan();
+        plan.case_m.control_m = true;
+        plan.epsilonR_m       = 1.0;
+        plan.gap_m            = std::nullopt;
+        return plan;
+    }
+
+    /** @brief The largest difference between two potential components on the cells that are
+     * not in an outermost layer along x or y, relative to the largest magnitude of the
+     * component `scale` of the second, infinity if a value is not finite.
+     */
+    double interiorDifference(AJFourFieldsType& field, AJFourFieldsType& expected,
+                              unsigned component, unsigned scale, const std::array<int, 3>& cells) {
+        const auto a = field.getView(), b = expected.getView();
+        const auto local = field.getLayout().getLocalNDIndex();
+        const int g = field.getNghost(), firstX = local[0].first(), firstY = local[1].first();
+        const int nx = cells[0], ny = cells[1];
+        double difference = 0.0, size = 0.0;
+        Kokkos::parallel_reduce(
+            "E25 test interior difference", field.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k, double& d, double& s) {
+                const int x = i - g + firstX, y = j - g + firstY;
+                if (x < 1 || x > nx - 2 || y < 1 || y > ny - 2)
+                    return;
+                const double difference = a(i, j, k)[component] - b(i, j, k)[component];
+                d                       = Kokkos::max(d, finiteOrInfinity(Kokkos::abs(difference)));
+                s = Kokkos::max(s, finiteOrInfinity(Kokkos::abs(b(i, j, k)[scale])));
+            },
+            Kokkos::Max<double>(difference), Kokkos::Max<double>(size));
+        MPI_Allreduce(MPI_IN_PLACE, &difference, 1, MPI_DOUBLE, MPI_MAX, field.getLayout().comm);
+        MPI_Allreduce(MPI_IN_PLACE, &size, 1, MPI_DOUBLE, MPI_MAX, field.getLayout().comm);
+        return difference / size;
+    }
+
+    /** @brief One solve of the vacuum update keeps the start in every cell that the Mur update
+     * does not write (E25.typ, section "start").
+     * @details The start is the state that one step of the vacuum update moves by
+     * \f$\beta h_t\f$ along z. After one solve with the source of E25, the current slot must
+     * equal the start written at the times of the completed-solve count 1. The cells of the
+     * outermost layers along x and y follow the Mur update, which the steady state of the open
+     * plane does not satisfy, so they are excluded. The integral error of the start must be at
+     * most START_ACCURACY. \f$\phi\f$ and \f$A_z\f$ must agree to START_ACCURACY of their
+     * largest values, and \f$A_x\f$ and \f$A_y\f$ must stay zero to START_ACCURACY of the
+     * largest \f$A_z\f$. The difference contains the rounding of one update and the error of
+     * the rule for the transform of \f$w^y\f$ (checkIntegralRules()), which are both far
+     * smaller.
+     *
+     * This check does not see a wrong branch of \f$\lambda\f$: the incoming wave satisfies
+     * the same update. checkCausalBranch() tests the branch.
+     */
+    void checkStartKept() {
+        const auto plan = smallControlPlan();
+        const auto grid = makeGrid(plan.level_m, plan.case_m.box_m);
+        Simulation simulation(grid, materialMap(plan),
+                              solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m)));
+        auto& solver = simulation.solver();
+        expectBelow(loadStart(simulation, plan), START_ACCURACY, "integral error of the start");
+        simulation.setSourceSampler(makeAmounts(solver, plan));
+        simulation.advance(1, [](long long, Solver&, const material::MaterialOwner&) {});
+        const auto geometry = startGeometry(solver, plan);
+        AJFourFieldsType expected;
+        expected.initialize(solver.A_n.get_mesh(), solver.A_n.getLayout());
+        writeSlot(expected, startState(geometry, solver.A_n.getLayout().comm), geometry,
+                  slotTimes(solver, 1));
+        for (unsigned component : {0u, 1u, 2u, 3u})
+            expectBelow(interiorDifference(solver.A_n, expected, component,
+                                           component == 0 ? 0u : 3u, grid.cells_m),
+                        START_ACCURACY,
+                        "start after one solve, component " + std::to_string(component));
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -351,6 +534,10 @@ int main(int argc, char** argv) {
         checkRefusals();
         checkMaterials();
         checkSource();
+        checkGaussRule();
+        checkCausalBranch();
+        checkIntegralRules();
+        checkStartKept();
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
         status = 1;

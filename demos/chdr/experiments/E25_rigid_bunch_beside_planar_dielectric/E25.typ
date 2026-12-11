@@ -532,7 +532,9 @@ The sum includes the $m$ with $e^(-k_z^2 sigma_z^2\/2) >= 10^(-20)$, which are $
 The term $m = 0$ is missing because the source has no mean along $z$ (@E25-mean-along-z).
 
 The integrand of @E25-start-state is finite except where $xi = 0$. There it grows as $abs(xi)^(-1)$, which is integrable along $k_y$.
-The program evaluates each integral to the relative accuracy $10^(-12)$ and records the largest error estimate.
+For each $m$ the program evaluates the integral at all cells to $10^(-12)$ of its largest magnitude over these cells.
+A relative accuracy per cell is not possible where the integral passes through zero.
+The program records the largest error estimate relative to this magnitude and refuses a start above $10^(-12)$.
 For the amounts $Omega hat(rho)_m = K_z hat(J)_m$, so the gauge residual and Gauss's law of the vacuum are zero for this start (deduction as in @E24-start-mesh).
 
 === Radiation of the bunch on the mesh <E25-band>
@@ -900,7 +902,7 @@ A control run writes only `energy.csv`, `residuals.csv`, `run.json` and the file
     Under `effective.units` the scales $L_0$ and $rho_0$, under `effective.bunch` the keys `gamma`, `sigma_perp`, `sigma_z`, `a` and `charge_C`,
     under `effective.passes` the keys `steps_per_pass` ($M$), `last_step` and `safety_factor` ($h_t\/h_"max"$),
     under `effective.gates` the first step and the number of steps $N$ of each gate,
-    and under `effective.start` the key `integral_error`, the largest error estimate of @E25-start-state.
+    and under `effective.start` the key `integral_error`, the largest relative error estimate of the integrals of @E25-start-state.
   ],
 )
 

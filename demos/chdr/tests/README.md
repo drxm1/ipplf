@@ -94,6 +94,11 @@ that exactly the cells below the dielectric interface have \f$\varepsilon_r = 2.
 (and none in the control), that the source has no mean along z in any column and no
 \f$J_x\f$ or \f$J_y\f$, and that \f$\rho\f$ and \f$J_z\f$ of three cells equal E25.typ,
 Eq. (E25-amounts), to \f$10^{-12}\f$.
+It also checks the start of E25.typ: the 16-point Gauss-Legendre rule,
+that \f$\lambda\f$ is the limit of the decaying branch for \f$\xi^2 - i\epsilon\f$,
+that the 10-point and the 16-point rule give the same integral over \f$k_y\f$ to \f$10^{-11}\f$
+on the standard box, and that one solve of the vacuum update keeps the start to \f$10^{-12}\f$
+in every cell outside the outermost layers along x and y.
 It uses the `unit` label. [E25 checks](../experiments/E25_rigid_bunch_beside_planar_dielectric/test_checks.cpp)
 
 "Reference" names what the test compares the code with:

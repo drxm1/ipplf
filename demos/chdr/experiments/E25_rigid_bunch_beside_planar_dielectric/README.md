@@ -17,4 +17,7 @@ bash scripts/build-ippl.sh test -R '^chdr\.experiments\.e25\.'
 
 `test-e25-checks` checks that every input is valid and has the normalized charge -1,
 that the passes of the four levels have the step counts of E25.typ,
-and, in a small box on 2 cells per millimeter, the dielectric cells and the source.
+and, in a small box on 2 cells per millimeter, the dielectric cells, the source and the start.
+One solve of the vacuum update must keep the start in every cell outside the outermost layers
+along x and y.
+Two Gauss-Legendre rules must give the same integral of the start on the standard box.
