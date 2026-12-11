@@ -1,8 +1,9 @@
 /** @file test_checks.cpp
- * @brief Checks of the E28 inputs, the time step, the material and the source.
+ * @brief Checks of the E28 inputs, the time step, the material, the source and the start.
  * @details Each check throws with the name of the failed relation. The program runs on one or
- * more MPI ranks; every reduction is global. The material and source checks use a box that is
- * smaller than the box of E28.typ, with the level p = 2 and the gap 3 mm.
+ * more MPI ranks; every reduction is global. The material, source and start checks use a box
+ * that is smaller than the box of E28.typ, with the level p = 2 and the gap 3 mm. Only the
+ * check of the line m = 0 integrates on the box of E28.typ.
  */
 #include "Ippl.h"
 
@@ -19,6 +20,7 @@
 
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Bunch.h"
 #include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Setup.h"
+#include "experiments/E28_rigid_bunch_past_dielectric_edge/E28Start.h"
 
 namespace {
     using namespace chdr;
@@ -326,6 +328,204 @@ namespace {
             },
             "the source in a box periodic along z");
     }
+
+    /** @brief window() is that of E28.typ, section "start", on both sides of the bunch.
+     * @details At \f$\lvert\zeta\rvert\f$ = 19.5, 21 and 22.5 mm the argument of the cosine is
+     * \f$\pi/8\f$, \f$\pi/4\f$ and \f$3\pi/8\f$, so \f$W = (1 + \sqrt2/2)/2\f$, 1/2 and
+     * \f$(1 - \sqrt2/2)/2\f$.
+     */
+    void checkWindow() {
+        const double root = std::sqrt(0.5);
+        const std::array<std::array<double, 2>, 7> values{{{0.0, 1.0},
+                                                           {18.0, 1.0},
+                                                           {19.5, 0.5 * (1.0 + root)},
+                                                           {21.0, 0.5},
+                                                           {22.5, 0.5 * (1.0 - root)},
+                                                           {24.0, 0.0},
+                                                           {30.0, 0.0}}};
+        for (const auto& [zeta, expected] : values)
+            for (double side : {-1.0, 1.0})
+                expectBelow(window(side * zeta) - expected, 1e-15,
+                            "window at zeta = " + std::to_string(side * zeta));
+    }
+
+    /// The largest difference of two lines relative to the largest magnitude of the second,
+    /// infinity if a value is not finite.
+    double lineDifference(e25::LineValues line, e25::LineValues reference) {
+        double difference = 0.0, size = 0.0;
+        Kokkos::parallel_reduce(
+            "E28 test line difference",
+            Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {line.extent(0), line.extent(1)}),
+            KOKKOS_LAMBDA(int i, int j, double& d, double& s) {
+                d = Kokkos::max(d,
+                                e25::finiteOrInfinity(Kokkos::abs(line(i, j) - reference(i, j))));
+                s = Kokkos::max(s, e25::finiteOrInfinity(Kokkos::abs(reference(i, j))));
+            },
+            Kokkos::Max<double>(difference), Kokkos::Max<double>(size));
+        return difference / size;
+    }
+
+    /// \f$\Psi_0\f$ with the n-point rule, and its relative error estimate.
+    double integrateMean(const e25::StartGeometry& geometry, const e25::TransverseSource& source,
+                         int nodes, e25::LineValues line) {
+        const e25::GaussRule rule(nodes);
+        e25::LineIntegral integral(geometry, source, rule);
+        const double error = integral.integrateMean();
+        Kokkos::deep_copy(line, integral.value());
+        return error;
+    }
+
+    /** @brief The 10-point and the 16-point rule give the same \f$\Psi_0\f$ to \f$10^{-11}\f$
+     * of its largest value, in the box of E28 at p = 2.
+     * @details The line \f$m = 0\f$ has its own integrand, with \f$\mathcal G_0\f$ subtracted
+     * (e25::LineIntegral::integrateMean()). The two rules have other nodes and bisect other
+     * panels, so they agree only if the error control works for this integrand. The bound is
+     * that of the E25 checks for the other lines: ten times START_ACCURACY, for the two error
+     * estimates and the rounding of the sums.
+     */
+    void checkMeanLine() {
+        const auto plan  = smallPlan();
+        const auto grid  = makeGrid(2, STANDARD_BOX);
+        const auto track = meshPoint(STANDARD_BOX, plan.gap_m, 0.0, 0.0);
+        e25::StartGeometry geometry{grid.spacing_m,
+                                    timeStep(plan.bunch_m.beta_m, 2),
+                                    plan.bunch_m,
+                                    {grid.cells_m[0], grid.cells_m[1]},
+                                    {track[0], track[1]}};
+        geometry.periodZ_m = START_PERIOD;
+        const e25::TransverseSource source(geometry);
+        e25::LineValues coarse("coarse", grid.cells_m[0], grid.cells_m[1] / 2);
+        e25::LineValues fine("fine", grid.cells_m[0], grid.cells_m[1] / 2);
+        expectBelow(integrateMean(geometry, source, 10, coarse), e25::START_ACCURACY,
+                    "integral error of the 10-point rule, line 0");
+        expectBelow(integrateMean(geometry, source, e25::GAUSS_NODES, fine), e25::START_ACCURACY,
+                    "integral error of the 16-point rule, line 0");
+        expectBelow(lineDifference(coarse, fine), 10.0 * e25::START_ACCURACY,
+                    "10-point against 16-point rule, line 0");
+    }
+
+    /** @brief The cells of the start check: in no outermost layer of the box, and with the
+     * global layer index along z from firstLayer_m to lastLayer_m.
+     */
+    struct CheckedCells {
+        std::array<int, 3> cells_m;
+        int firstLayer_m, lastLayer_m;
+
+        KOKKOS_INLINE_FUNCTION bool contains(int x, int y, int z) const {
+            return x >= 1 && x <= cells_m[0] - 2 && y >= 1 && y <= cells_m[1] - 2
+                   && z >= firstLayer_m && z <= lastLayer_m;
+        }
+    };
+
+    /** @brief The largest difference between two potential components on the checked cells,
+     * relative to the largest magnitude of the component `scale` of the second there, reduced
+     * over the ranks; infinity if a value is not finite.
+     */
+    double checkedDifference(AJFourFieldsType& field, AJFourFieldsType& expected,
+                             unsigned component, unsigned scale, const CheckedCells& checked) {
+        const auto a = field.getView(), b = expected.getView();
+        const auto local = field.getLayout().getLocalNDIndex();
+        const int g = field.getNghost(), firstX = local[0].first(), firstY = local[1].first();
+        const int firstZ  = local[2].first();
+        double difference = 0.0, size = 0.0;
+        Kokkos::parallel_reduce(
+            "E28 test checked difference", field.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k, double& d, double& s) {
+                if (!checked.contains(i - g + firstX, j - g + firstY, k - g + firstZ))
+                    return;
+                const double change = a(i, j, k)[component] - b(i, j, k)[component];
+                d                   = Kokkos::max(d, e25::finiteOrInfinity(Kokkos::abs(change)));
+                s = Kokkos::max(s, e25::finiteOrInfinity(Kokkos::abs(b(i, j, k)[scale])));
+            },
+            Kokkos::Max<double>(difference), Kokkos::Max<double>(size));
+        MPI_Allreduce(MPI_IN_PLACE, &difference, 1, MPI_DOUBLE, MPI_MAX, field.getLayout().comm);
+        MPI_Allreduce(MPI_IN_PLACE, &size, 1, MPI_DOUBLE, MPI_MAX, field.getLayout().comm);
+        return difference / size;
+    }
+
+    /// The start of the run written at the times of the completed-solve count `count`.
+    void writeStartAt(AJFourFieldsType& slot, Solver& solver, const RunPlan& plan,
+                      long long count) {
+        slot.initialize(solver.A_n.get_mesh(), solver.A_n.getLayout());
+        const auto geometry = startGeometry(solver, plan);
+        writeSlot(slot, e25::startState(geometry, solver.A_n.getLayout().comm, true), geometry,
+                  e25::slotTimes(solver, count), plan.case_m.box_m.z_m[0]);
+    }
+
+    /** @brief One solve keeps the start in the vacuum cells with \f$z \le 16\f$ mm of the
+     * small box (E28.typ, start).
+     * @details Where \f$W = 1\f$ the start is the steady state of the mesh for the row of
+     * copies of the bunch with the spacing P. The checked cells have centers with
+     * \f$z \le 16\f$ mm, so they are at least 32 mm from the nearest copy, and its charge there
+     * is below \f$e^{-56}\f$ of that of the bunch. The update with the source of one bunch
+     * therefore keeps the state. The checked cells and their neighbors have
+     * \f$\lvert\zeta\rvert < 18\f$ mm at the times of both slots and of the next solve. They
+     * lie in no outermost layer of the box, which the Mur update writes, and in the vacuum.
+     * After one solve the current slot must equal the start written at the times of the
+     * completed-solve count 1, to START_ACCURACY as in the E25 checks. \f$A_x\f$ and \f$A_y\f$
+     * must stay zero to START_ACCURACY of the largest \f$A_z\f$. The constant of the line
+     * \f$m = 0\f$ cannot show here, because the update keeps every constant.
+     */
+    void checkStartKept() {
+        const auto plan = smallPlan();
+        const auto grid = makeGrid(plan.level_m, plan.case_m.box_m);
+        Simulation simulation(grid, materialMap(plan),
+                              e25::solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m)));
+        auto& solver = simulation.solver();
+        expectBelow(loadStart(simulation, plan), e25::START_ACCURACY,
+                    "integral error of the start");
+        simulation.setSourceSampler(makeAmounts(solver, plan));
+        simulation.advance(1, [](long long, Solver&, const material::MaterialOwner&) {});
+        AJFourFieldsType expected;
+        writeStartAt(expected, solver, plan, 1);
+        const int layersPerMm = 2 * plan.level_m;
+        const CheckedCells checked{grid.cells_m, 1,
+                                   int((16.0 - plan.case_m.box_m.z_m[0]) * layersPerMm) - 1};
+        for (unsigned component : {0u, 1u, 2u, 3u})
+            expectBelow(checkedDifference(solver.A_n, expected, component, component == 0 ? 0u : 3u,
+                                          checked),
+                        e25::START_ACCURACY,
+                        "start after one solve, component " + std::to_string(component));
+    }
+
+    /** @brief The sum of the magnitudes of all components of one slot in the cells of the
+     * dielectric, reduced over the ranks.
+     */
+    double dielectricPotentials(AJFourFieldsType& slot, const material::MaterialOwner& material) {
+        const auto epsilon = material.epsilon();
+        const auto view    = slot.getView();
+        double sum         = 0.0;
+        Kokkos::parallel_reduce(
+            "E28 test dielectric potentials", slot.getFieldRangePolicy(),
+            KOKKOS_LAMBDA(int i, int j, int k, double& partial) {
+                if (epsilon(i, j, k) != 1.0)
+                    for (unsigned c = 0; c < 4; ++c)
+                        partial += Kokkos::abs(view(i, j, k)[c]);
+            },
+            sum);
+        MPI_Allreduce(MPI_IN_PLACE, &sum, 1, MPI_DOUBLE, MPI_SUM, slot.getLayout().comm);
+        return sum;
+    }
+
+    /** @brief The start leaves every cell of the dielectric at exactly zero (E28.typ, start).
+     * @details The samples of a cell beyond \f$z_\mathrm M\f$ lie at least \f$h_z/2\f$ beyond
+     * it. The latest time of a sample of the two slots is \f$t_{1/2}\f$ (\f$\phi\f$ of the
+     * current slot), and \f$\beta h_t/2 < h_z/2\f$ because \f$\beta < 1\f$ and
+     * \f$h_t \le h_\mathrm{max} = h_x/\sqrt6 < h_z\f$ for \f$h_y = h_x\f$ and \f$h_z = h_x/2\f$
+     * (deduction). So
+     * every sample in the dielectric has \f$\zeta >\f$ WINDOW_OUTER \f$= z_\mathrm M\f$, where
+     * \f$W = 0\f$.
+     */
+    void checkDielectricAtZero() {
+        const auto plan = smallPlan();
+        Simulation simulation(makeGrid(plan.level_m, plan.case_m.box_m), materialMap(plan),
+                              e25::solverSettings(timeStep(plan.bunch_m.beta_m, plan.level_m)));
+        loadStart(simulation, plan);
+        auto& solver = simulation.solver();
+        for (AJFourFieldsType* slot : {&solver.A_n, &solver.A_nm1})
+            expectBelow(dielectricPotentials(*slot, simulation.material()), 0.0,
+                        "potentials of the start in the dielectric");
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -337,6 +537,10 @@ int main(int argc, char** argv) {
         checkMaterial();
         checkSource();
         checkSolverRefusals();
+        checkWindow();
+        checkMeanLine();
+        checkStartKept();
+        checkDielectricAtZero();
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
         status = 1;

@@ -112,6 +112,13 @@ that the source has no \f$J_x\f$ or \f$J_y\f$,
 that \f$\rho\f$ and \f$J_z\f$ of three cells at the bunch equal E25.typ,
 Eq. (E25-amounts), for one bunch to \f$10^{-12}\f$,
 and that a time step other than \f$T/(M - 1/2)\f$ and a box that is periodic along z are refused.
+It also checks the start of E28.typ:
+the window at seven distances on both sides of the bunch,
+that the 10-point and the 16-point rule give the same integral over \f$k_y\f$ of the line
+\f$m = 0\f$ to \f$10^{-11}\f$ on the box of E28 at \f$p = 2\f$,
+that one solve keeps the start to \f$10^{-12}\f$ in the vacuum cells with \f$z \le 16\f$ mm
+of a small box,
+and that the start leaves every cell of the dielectric at exactly zero.
 It uses the `unit` label. [E28 checks](../experiments/E28_rigid_bunch_past_dielectric_edge/test_checks.cpp)
 
 "Reference" names what the test compares the code with:

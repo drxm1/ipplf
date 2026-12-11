@@ -39,6 +39,10 @@
  * mesh, E25.typ, section "Radiation of the bunch on the mesh"), the integrand grows as
  * \f$\lvert\xi\rvert^{-1}\f$ at the branch point \f$k_0\f$ with \f$\xi(k_0) = 0\f$. The
  * substitution \f$k_y = k_0 \mp u^2\f$ removes this singularity on both sides.
+ *
+ * The start of E28.typ uses the same lines with the period \f$P\f$ in place of \f$L_z\f$
+ * (StartGeometry::periodZ_m) and adds the line \f$m = 0\f$, the mean along z
+ * (LineIntegral::integrateMean()).
  */
 #pragma once
 
@@ -76,7 +80,10 @@ namespace chdr::experiments::e25 {
     inline constexpr double PHASE_ALLOWANCE = 4.0;
 
     /** @brief What the start needs of a run: the mesh widths, the time step, the bunch, the
-     * cell counts along x and y, and the mesh coordinates of the track.
+     * cell counts along x and y, the mesh coordinates of the track, and the period of the
+     * lines along z.
+     * @details periodZ_m is \f$L_z\f$ in E25.typ and \f$P\f$ in E28.typ, section "start". The
+     * lines have the wavenumbers \f$k_z = 2\pi m/\f$ periodZ_m.
      */
     struct StartGeometry {
         std::array<double, 3> spacing_m;
@@ -84,26 +91,29 @@ namespace chdr::experiments::e25 {
         BunchParameters bunch_m;
         std::array<int, 2> cells_m;
         std::array<double, 2> track_m;
+        double periodZ_m = LENGTH_Z;
     };
 
     /** @brief \f$K_z^2 - \Omega^2\f$ of the line m on the mesh (E25.typ, Eq. (E25-q)).
-     * @details \f$k_z = 2\pi m/L_z\f$, \f$K_z = (2/h_z)\sin(k_zh_z/2)\f$ and
+     * @details \f$k_z = 2\pi m/P\f$ with the period \f$P\f$ of the geometry,
+     * \f$K_z = (2/h_z)\sin(k_zh_z/2)\f$ and
      * \f$\Omega = (2/h_t)\sin(\beta k_zh_t/2)\f$ (E24.typ, Eq. (E24-mesh-symbols)), so that
      * \f$\xi^2(k_y) = K_y^2 + K_z^2 - \Omega^2\f$. The two squares nearly cancel (their
      * difference is about \f$k_z^2/\gamma^2\f$), so the difference is formed in long double.
      */
     inline double lineMassSquared(const StartGeometry& geometry, int m) {
-        const long double kz = 2.0L * Kokkos::numbers::pi_v<long double> * m / LENGTH_Z;
+        const long double kz = 2.0L * Kokkos::numbers::pi_v<long double> * m / geometry.periodZ_m;
         const long double hz = geometry.spacing_m[2], ht = geometry.timeStep_m;
         const long double spatial  = 2.0L / hz * std::sin(0.5L * kz * hz);
         const long double temporal = 2.0L / ht * std::sin(0.5L * geometry.bunch_m.beta_m * kz * ht);
         return double(spatial * spatial - temporal * temporal);
     }
 
-    /// \f$m_\mathrm{max}\f$, the largest m with \f$e^{-k_z^2\sigma_z^2/2} \ge 10^{-20}\f$.
-    inline int highestLine(double sigmaZ) {
+    /// \f$m_\mathrm{max}\f$, the largest m with \f$e^{-k_z^2\sigma_z^2/2} \ge 10^{-20}\f$ for
+    /// \f$k_z = 2\pi m/\f$ period.
+    inline int highestLine(double sigmaZ, double period) {
         const double reach = std::sqrt(-2.0 * std::log(SOURCE_CUTOFF)) / sigmaZ;
-        return static_cast<int>(std::floor(reach * LENGTH_Z / (2.0 * Kokkos::numbers::pi)));
+        return static_cast<int>(std::floor(reach * period / (2.0 * Kokkos::numbers::pi)));
     }
 
     /// \f$\sin(u)/u\f$, one at \f$u = 0\f$.
@@ -112,16 +122,18 @@ namespace chdr::experiments::e25 {
     }
 
     /** @brief \f$\hat\rho_m\f$ and \f$\hat J_m\f$ of the amounts, E25.typ, section "start".
-     * @details \f$\hat\rho_m = Q/(h_xh_yL_z)\,e^{-k_z^2\sigma_z^2/2}\operatorname{sinc}
-     * (k_zh_z/2)\f$ and \f$\hat J_m = \beta Q/(h_xh_yL_z)\,e^{-k_z^2\sigma_z^2/2}
-     * \operatorname{sinc}(\beta k_zh_t/2)\f$. The sinc factors are the means of
-     * \f$e^{ik_z\zeta}\f$ over a cell, and over a cell face and one step (E24.typ,
-     * Eq. (E24-source-coefficients)).
+     * @details \f$\hat\rho_m = Q/(h_xh_yP)\,e^{-k_z^2\sigma_z^2/2}\operatorname{sinc}
+     * (k_zh_z/2)\f$ and \f$\hat J_m = \beta Q/(h_xh_yP)\,e^{-k_z^2\sigma_z^2/2}
+     * \operatorname{sinc}(\beta k_zh_t/2)\f$, with the period \f$P\f$ of the geometry
+     * (\f$L_z\f$ in E25.typ). The sinc factors are the means of \f$e^{ik_z\zeta}\f$ over a
+     * cell, and over a cell face and one step (E24.typ, Eq. (E24-source-coefficients)). At
+     * \f$k_z = 0\f$ they give \f$\hat\rho_0 = Q/(h_xh_yP)\f$ and \f$\hat J_0 = \beta\hat\rho_0\f$
+     * (E28.typ, section "start").
      */
     inline std::array<double, 2> sourceCoefficients(const StartGeometry& geometry, double kz) {
         const auto& h     = geometry.spacing_m;
         const auto& b     = geometry.bunch_m;
-        const double line = b.charge_m / (h[0] * h[1] * LENGTH_Z)
+        const double line = b.charge_m / (h[0] * h[1] * geometry.periodZ_m)
                             * std::exp(-0.5 * kz * kz * b.sigmaZ_m * b.sigmaZ_m);
         return {line * sinc(0.5 * kz * h[2]),
                 b.beta_m * line * sinc(0.5 * b.beta_m * kz * geometry.timeStep_m)};
@@ -452,22 +464,37 @@ namespace chdr::experiments::e25 {
         return Kokkos::isfinite(value) ? value : Kokkos::Experimental::infinity_v<double>;
     }
 
-    /** @brief The panel integral \f$\sum_qP(i,q)C(q,j)\f$ by the rule on the whole panel and
-     * by the rules on its two halves.
+    /** @brief The part of a panel integral that does not depend on the sample: \f$\sum_qS_q\f$
+     * for the rule on the whole panel and for the rules on its two halves, and the bound of
+     * its rounding in units of the machine epsilon.
+     * @details Zero for every line except the line \f$m = 0\f$ (LineIntegral::integrateMean()).
+     */
+    struct PanelSubtraction {
+        Complex whole_m = 0.0, halves_m = 0.0;
+        double bound_m = 0.0;
+    };
+
+    /** @brief The panel integral \f$\sum_qP(i,q)C(q,j) - \sum_qS_q\f$ by the rule on the whole
+     * panel and by the rules on its two halves.
      * @details A sum of n terms t has a rounding of at most \f$\gamma_n\sum\lvert t\rvert\f$
      * with \f$\gamma_n = nu/(1 - nu)\f$ and the unit roundoff \f$u = \epsilon/2\f$
      * [higham2019ProbabilisticRoundingError, Eqs. (1.1), (3.5)]. For the 16 and the 32 terms
      * of the two estimates and their difference this is about \f$16\epsilon\f$ times the sum of
      * the magnitudes of the terms (deduction, separately for the real and the imaginary
      * part). The excess is the difference less \f$\epsilon\f$ times the sum of the term
-     * bounds of cosines(), with ROUNDING_ALLOWANCE = 64 in place of 16. The larger factor
-     * also covers the rounding of the values of \f$P\f$. A value that is not finite gives an
-     * infinite excess.
+     * bounds of cosines() and of the bound of the subtraction, with ROUNDING_ALLOWANCE = 64
+     * in place of 16. The larger factor also covers the rounding of the values of \f$P\f$. A
+     * value that is not finite gives an infinite excess. The subtraction follows the sums, so a
+     * line without one has the sums and the rounding of a panel without the term.
      */
-    inline PanelComparison comparePanel(const PanelWork& work, int n) {
+    inline PanelComparison comparePanel(const PanelWork& work, int n,
+                                        const PanelSubtraction& subtraction) {
         const auto profile = work.profile_m, panel = work.panel_m;
         const auto across = work.across_m, bound = work.bound_m, panelError = work.panelError_m;
-        const double epsilon = std::numeric_limits<double>::epsilon();
+        const double epsilon          = std::numeric_limits<double>::epsilon();
+        const Complex subtractedWhole = subtraction.whole_m;
+        const Complex subtractedHalf  = subtraction.halves_m;
+        const double subtractedBound  = subtraction.bound_m;
         double excess = 0.0, size = 0.0;
         Kokkos::parallel_reduce(
             "E25 start panel",
@@ -479,6 +506,9 @@ namespace chdr::experiments::e25 {
                     (q < n ? whole : halves) += profile(i, q) * across(q, j);
                     terms += termBound(profile(i, q), bound(q, j));
                 }
+                whole -= subtractedWhole;
+                halves -= subtractedHalf;
+                terms += subtractedBound;
                 panel(i, j)      = halves;
                 panelError(i, j) = Kokkos::abs(whole - halves);
                 largestExcess    = Kokkos::max(largestExcess,
@@ -555,20 +585,57 @@ namespace chdr::experiments::e25 {
          * converge within MAX_BISECTIONS.
          */
         double integrate(double massSquared) {
-            Kokkos::deep_copy(value_m, Complex(0.0));
-            Kokkos::deep_copy(error_m, 0.0);
-            scale_m       = 0.0;
             massSquared_m = massSquared;
             branch_m      = branchPoint(massSquared);
-            for (const auto& panel : initialPanels())
-                integratePanel(panel);
-            return relativeError(value_m, error_m);
+            meanLine_m    = false;
+            return integrateLine();
+        }
+
+        /** @brief Integrate the line \f$m = 0\f$ of E28.typ, section "start", and return the
+         * largest error estimate relative to the largest \f$\lvert\Psi_0\rvert\f$.
+         * @details With \f$k_z = 0\f$ and \f$\Omega = 0\f$, \f$\xi = K_y\f$, and the integrand
+         * grows as \f$\lvert k_y\rvert^{-1}\f$ at \f$k_y = 0\f$. E28.typ replaces
+         * \f$e^{ik_yy_j}\mathcal G_{i-i'}\f$ by \f$e^{ik_yy_j}\mathcal G_{i-i'} - \mathcal G_0\f$.
+         * The sum over \f$i'\f$ of the second term is \f$\mathcal G_0\sum_{i'}w^x_{i'}\f$, the
+         * same for every sample (meanSubtraction()). On \f$[0, \pi/h_y]\f$ the rule integrates
+         * the even part, \f$h_x^2N/(2\sinh\lambda)\f$ with
+         * \f$N = \cos(k_yy_j)e^{-\lambda\lvert i-i'\rvert} - 1\f$. N is analytic and zero at
+         * \f$k_y = 0\f$, and \f$\sinh\lambda\f$ has a simple zero there, because \f$\lambda\f$
+         * is analytic with a simple zero at \f$k_y = 0\f$. So the integrand is finite and
+         * analytic on \f$[0, \pi/h_y]\f$ (deduction), and the panels have the uniform width of
+         * the lines away from \f$k_y = 0\f$.
+         *
+         * Near \f$k_y = 0\f$ the two terms nearly cancel, and the sum of the magnitudes of
+         * \f$S_q\f$ on a panel \f$[0, L]\f$ does not fall with L. So the rounding allowance of
+         * comparePanel() has a floor on the first panel, and the panel is accepted there by
+         * this floor. The error estimate of the panel is the difference of the two rules
+         * without the allowance, and startState() refuses the line if it exceeds
+         * START_ACCURACY.
+         */
+        double integrateMean() {
+            massSquared_m = 0.0;
+            branch_m      = 0.0;
+            meanLine_m    = true;
+            weightSumX_m  = 0.0;
+            for (double weight : source_m.x_m)
+                weightSumX_m += weight;
+            return integrateLine();
         }
 
         /// \f$\Psi_m\f$ of the last integrated line.
         Kokkos::View<const Complex**, Kokkos::LayoutRight> value() const { return value_m; }
 
     private:
+        /// Integrate the line of massSquared_m and branch_m, or the line m = 0 (meanLine_m).
+        double integrateLine() {
+            Kokkos::deep_copy(value_m, Complex(0.0));
+            Kokkos::deep_copy(error_m, 0.0);
+            scale_m = 0.0;
+            for (const auto& panel : initialPanels())
+                integratePanel(panel);
+            return relativeError(value_m, error_m);
+        }
+
         /// The device arrays of a panel evaluation for a line and 3n nodes.
         static PanelWork panelWork(const LineValues& value, std::size_t nodes) {
             const std::size_t rows = value.extent(0), columns = value.extent(1);
@@ -597,11 +664,14 @@ namespace chdr::experiments::e25 {
         }
 
         /** @brief The panels of the line: one period of \f$\cos(k_yy)\f$ at the largest
-         * \f$y\f$ of the box per panel, refined toward \f$k_y = 0\f$ or split at \f$k_0\f$.
+         * \f$y\f$ of the box per panel, refined toward \f$k_y = 0\f$ or split at \f$k_0\f$. The
+         * line \f$m = 0\f$ has panels of this width from \f$k_y = 0\f$ on.
          */
         std::vector<Panel> initialPanels() const {
             const double step =
                 2.0 * Kokkos::numbers::pi / ((value_m.extent(1) - 0.5) * geometry_m.spacing_m[1]);
+            if (meanLine_m)
+                return linearPanels(highest(), step, step);
             if (branch_m == 0.0)
                 return linearPanels(highest(), std::sqrt(massSquared_m), step);
             auto panels      = branchPanels(PanelMap::BelowBranch, branch_m, step);
@@ -640,7 +710,8 @@ namespace chdr::experiments::e25 {
             loadNodes(panel);
             e25::rowProfile(work_m.profile_m, nodes_m, source_m.deviceX_m, source_m.supportX_m);
             e25::cosines(work_m.across_m, work_m.bound_m, nodes_m, geometry_m.spacing_m[1]);
-            const auto comparison  = comparePanel(work_m, static_cast<int>(rule_m.node_m.size()));
+            const int n            = static_cast<int>(rule_m.node_m.size());
+            const auto comparison  = comparePanel(work_m, n, meanSubtraction(n));
             const double share     = wavenumberLength(panel) / highest();
             const double tolerance = START_ACCURACY * std::max(scale_m, comparison.size_m) * share;
             if (!(comparison.excess_m <= tolerance))
@@ -661,6 +732,28 @@ namespace chdr::experiments::e25 {
                 for (std::size_t q = 0; q < n; ++q)
                     hostNodes_m(r * n + q) = nodeValue(panel.map_m, intervals[r], q);
             Kokkos::deep_copy(nodes_m, hostNodes_m);
+        }
+
+        /** @brief \f$S_q = \mathrm{weight}_q\,\mathcal G_0(k_q)\sum_{i'}w^x_{i'}\f$ of the line
+         * \f$m = 0\f$, summed over the nodes of each rule, zero for every other line.
+         * @details \f$\mathcal G_0 = h_x^2/(2\sinh\lambda)\f$ is the factor of the node, and the
+         * weight is that of cosines(), so \f$S_q\f$ is the term of \f$\mathcal G_0\f$ in
+         * integrateMean(). Its rounding bound is ROUNDING_ALLOWANCE times
+         * \f$\lvert\mathrm{Re}\,S_q\rvert + \lvert\mathrm{Im}\,S_q\rvert\f$, as for the other
+         * terms in comparePanel().
+         */
+        PanelSubtraction meanSubtraction(int n) const {
+            PanelSubtraction subtraction;
+            if (!meanLine_m)
+                return subtraction;
+            for (int q = 0; q < 3 * n; ++q) {
+                const NodeValue& node = hostNodes_m(q);
+                const Complex term    = node.factor_m * (node.weight_m * weightSumX_m);
+                (q < n ? subtraction.whole_m : subtraction.halves_m) += term;
+                subtraction.bound_m +=
+                    ROUNDING_ALLOWANCE * (std::abs(term.real()) + std::abs(term.imag()));
+            }
+            return subtraction;
         }
 
         /// The values at the Gauss node q of an interval of the variable of a map.
@@ -691,15 +784,21 @@ namespace chdr::experiments::e25 {
         Kokkos::View<NodeValue*> nodes_m;
         Kokkos::View<NodeValue*>::host_mirror_type hostNodes_m;
         double massSquared_m = 0.0, branch_m = 0.0, scale_m = 0.0;
+        /// True for the line m = 0, with \f$\sum_{i'}w^x_{i'}\f$ in weightSumX_m.
+        bool meanLine_m     = false;
+        double weightSumX_m = 0.0;
     };
 
     /** @brief \f$\Psi_m\f$ of every line at the samples of the half plane \f$y > 0\f$ (index
-     * m - 1 first, so that each line is contiguous), and the largest relative error estimate
-     * of all lines.
+     * m - firstLine_m first, so that each line is contiguous), and the largest relative error
+     * estimate of all lines.
+     * @details firstLine_m is 1 for the start of E25.typ and 0 for a start with the line
+     * \f$m = 0\f$ (E28.typ).
      */
     struct StartState {
         Kokkos::View<Complex***, Kokkos::LayoutRight> value_m;
         double integralError_m;
+        int firstLine_m = 1;
     };
 
     /// Add a view over the ranks; every rank then holds the sum.
@@ -713,8 +812,10 @@ namespace chdr::experiments::e25 {
         Kokkos::deep_copy(value, host);
     }
 
-    /** @brief Integrate the lines \f$m \equiv \mathrm{rank} + 1\f$ modulo the number of ranks
+    /** @brief Integrate the lines with the index \f$\equiv\f$ rank modulo the number of ranks
      * into the state, and return the largest relative error estimate of them.
+     * @details The index l holds the line \f$m = l +\f$ firstLine_m. The line \f$m = 0\f$
+     * has its own integral (LineIntegral::integrateMean()).
      */
     inline double integrateLines(StartState& state, const StartGeometry& geometry, int rank,
                                  int size) {
@@ -722,9 +823,11 @@ namespace chdr::experiments::e25 {
         const GaussRule rule(GAUSS_NODES);
         LineIntegral integral(geometry, source, rule);
         double error = 0.0;
-        for (int m = 1 + rank; m <= int(state.value_m.extent(0)); m += size) {
-            error = std::max(error, integral.integrate(lineMassSquared(geometry, m)));
-            Kokkos::deep_copy(Kokkos::subview(state.value_m, m - 1, Kokkos::ALL, Kokkos::ALL),
+        for (int index = rank; index < int(state.value_m.extent(0)); index += size) {
+            const int m = index + state.firstLine_m;
+            error       = std::max(error, m == 0 ? integral.integrateMean()
+                                                 : integral.integrate(lineMassSquared(geometry, m)));
+            Kokkos::deep_copy(Kokkos::subview(state.value_m, index, Kokkos::ALL, Kokkos::ALL),
                               integral.value());
         }
         return error;
@@ -742,19 +845,29 @@ namespace chdr::experiments::e25 {
                                                     : failure);
     }
 
-    /** @brief Integrate every line \f$1 \le m \le m_\mathrm{max}\f$, distributed over the
-     * ranks.
+    /** @brief A state of zeros for the lines \f$1 \le m \le m_\mathrm{max}\f$, or
+     * \f$0 \le m \le m_\mathrm{max}\f$ with the line of the mean.
+     */
+    inline StartState emptyState(const StartGeometry& geometry, bool withMean) {
+        const int first = withMean ? 0 : 1;
+        const int lines = highestLine(geometry.bunch_m.sigmaZ_m, geometry.periodZ_m) + 1 - first;
+        return {{"E25 start state", std::size_t(lines), std::size_t(geometry.cells_m[0]),
+                 std::size_t(geometry.cells_m[1] / 2)},
+                0.0,
+                first};
+    }
+
+    /** @brief Integrate every line \f$1 \le m \le m_\mathrm{max}\f$, and with withMean also
+     * the line \f$m = 0\f$ (E28.typ, start), distributed over the ranks.
      * @details Each rank integrates its lines into an array of zeros, and the sum over the
      * ranks completes it. The order of the additions of a line does not depend on the number
      * of ranks, so the state is the same on every number of ranks.
      * @throws std::domain_error On every rank, if a line fails on one rank or the largest
      * error estimate is not at most START_ACCURACY (E25.typ, start).
      */
-    inline StartState startState(const StartGeometry& geometry, MPI_Comm communicator) {
-        const int lines = highestLine(geometry.bunch_m.sigmaZ_m);
-        StartState state{{"E25 start state", std::size_t(lines), std::size_t(geometry.cells_m[0]),
-                          std::size_t(geometry.cells_m[1] / 2)},
-                         0.0};
+    inline StartState startState(const StartGeometry& geometry, MPI_Comm communicator,
+                                 bool withMean = false) {
+        StartState state = emptyState(geometry, withMean);
         int rank = 0, size = 1;
         MPI_Comm_rank(communicator, &rank);
         MPI_Comm_size(communicator, &size);
@@ -819,17 +932,16 @@ namespace chdr::experiments::e25 {
         double offsetPhi_m, offsetVector_m, timePhi_m, timeVector_m;
     };
 
-    /** @brief Write \f$\phi\f$ and \f$A_z\f$ of the start into the owned cells of one slot;
+    /** @brief Write \f$\phi = \mathrm{Re}\sum_l\Psi_l\,F^\phi_{lk}\f$ and
+     * \f$A_z = \mathrm{Re}\sum_l\Psi_l\,F^A_{lk}\f$ into the owned cells of one slot;
      * \f$A_x\f$ and \f$A_y\f$ are zero.
+     * @details The factors \f$F_{lk}\f$ of the line index l and the owned cell layer k hold
+     * the coefficient, the phase along z and, in E28.typ, the window.
      */
-    inline void writeSlot(AJFourFieldsType& slot, const StartState& state,
-                          const StartGeometry& geometry, const SlotTimes& times) {
+    inline void writeSlotValues(AJFourFieldsType& slot, const StartState& state,
+                                const Kokkos::View<const Complex**>& phi,
+                                const Kokkos::View<const Complex**>& vector) {
         const auto local = slot.getLayout().getLocalNDIndex();
-        const int lines = state.value_m.extent(0), layers = local[2].length();
-        const Kokkos::View<const Complex**> phi = lineFactors(
-            geometry, lines, local[2].first(), layers, times.offsetPhi_m, times.timePhi_m, 0);
-        const Kokkos::View<const Complex**> vector = lineFactors(
-            geometry, lines, local[2].first(), layers, times.offsetVector_m, times.timeVector_m, 1);
         const Kokkos::View<const Complex***, Kokkos::LayoutRight> value = state.value_m;
         const auto view                                                 = slot.getView();
         const int g = slot.getNghost(), firstX = local[0].first(), firstY = local[1].first();
@@ -842,6 +954,24 @@ namespace chdr::experiments::e25 {
                 view(i, j, k)[3] = stateValue(value, vector, x, y, k - g);
             });
         Kokkos::fence();
+    }
+
+    /** @brief Write \f$\phi\f$ and \f$A_z\f$ of the start of E25.typ into the owned cells of
+     * one slot; \f$A_x\f$ and \f$A_y\f$ are zero.
+     * @throws std::invalid_argument If the state has the line \f$m = 0\f$, which lineFactors()
+     * does not have.
+     */
+    inline void writeSlot(AJFourFieldsType& slot, const StartState& state,
+                          const StartGeometry& geometry, const SlotTimes& times) {
+        if (state.firstLine_m != 1)
+            throw std::invalid_argument("The E25 start has no line m = 0");
+        const auto local = slot.getLayout().getLocalNDIndex();
+        const int lines = state.value_m.extent(0), layers = local[2].length();
+        writeSlotValues(slot, state,
+                        lineFactors(geometry, lines, local[2].first(), layers, times.offsetPhi_m,
+                                    times.timePhi_m, 0),
+                        lineFactors(geometry, lines, local[2].first(), layers, times.offsetVector_m,
+                                    times.timeVector_m, 1));
     }
 
     /** @brief The places and the times of the slot of the completed-solve count, from the
