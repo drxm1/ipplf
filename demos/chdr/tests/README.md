@@ -102,6 +102,18 @@ on the standard box, and that one solve of the vacuum update keeps the start to 
 in every cell outside the outermost layers along x and y.
 It uses the `unit` label. [E25 checks](../experiments/E25_rigid_bunch_beside_planar_dielectric/test_checks.cpp)
 
+`chdr.experiments.e28.checks` and its `mpi2` variant check that the four E28 inputs are valid,
+have the normalized charge \f$-1\f$ and give the cell counts and the last solve \f$M\f$
+of the table of the runs in E28.typ,
+that 12 inputs which each break one rule are refused, and,
+in a box smaller than that of E28 on 2 cells per millimeter,
+that exactly the cells with \f$x < 0\f$ and \f$z > z_\mathrm M\f$ have \f$\varepsilon_r = 2.13\f$,
+that the source has no \f$J_x\f$ or \f$J_y\f$,
+that \f$\rho\f$ and \f$J_z\f$ of three cells at the bunch equal E25.typ,
+Eq. (E25-amounts), for one bunch to \f$10^{-12}\f$,
+and that a time step other than \f$T/(M - 1/2)\f$ and a box that is periodic along z are refused.
+It uses the `unit` label. [E28 checks](../experiments/E28_rigid_bunch_past_dielectric_edge/test_checks.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |
