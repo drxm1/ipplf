@@ -54,6 +54,8 @@
 
   #include "./E25_rigid_bunch_beside_planar_dielectric/E25.typ"
 
+  #include "./E28_rigid_bunch_past_dielectric_edge/E28.typ"
+
   #e15s.section
 
   #include "./E16E17_normal_incidence_on_planar_dielectric_interface/E16S.typ"

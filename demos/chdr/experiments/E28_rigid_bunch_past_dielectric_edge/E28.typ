@@ -256,7 +256,9 @@ E28 changes @E25-start-state in three places.
 + *Wavenumbers along $z$.* The run has one bunch, and the sum over $m$ is only the way to compute its state: $k_z = 2 pi m\/P$ with $P = #start-period$ mm in place of $L_z$, also in $hat(rho)_m$ and $hat(J)_m$, for $m <= #highest-start-index$. Such a sum is the state of a row of copies of the bunch with the spacing $P$. The window removes all copies except the bunch itself, and $P$ appears nowhere else in E28.
 + *Mean along $z$.* The box is not periodic along $z$, so E28 keeps the term $m = 0$. It enters once, with $hat(rho)_0 = Q\/(h_x h_y P)$ and $hat(J)_0 = beta hat(rho)_0$.
   Its integrand grows as $abs(k_y)^(-1)$ at $k_y = 0$. E28 therefore replaces $e^(i k_y y_j) cal(G)_(i-i')$ by $e^(i k_y y_j) cal(G)_(i-i') - cal(G)_0$ in this term.
-  The term is then finite, and it differs from the potentials of the mean only by a constant $c$ in $phi$ and $beta c$ in $A_z$, which changes no field and no residual (deduction).
+  The term is then finite, and it differs from the potentials of the mean only by a constant $c$ in $phi$ and $beta c$ in $A_z$ (deduction).
+  The window below makes them $c W$ and $beta c W$. Where $W = 1$ they change no field and no residual.
+  Where $W$ falls they add $-c W'\/gamma^2$ to $E_z$ and $-c W''\/gamma^2$ to the residual of Gauss's law (deduction: $E_z = -partial_z phi - partial_t A_z$).
 + *Window.* Each value is multiplied by $W(zeta)$, with $zeta = z - beta t$ of its place and its time: $W = 1$ for $abs(zeta) <= #window-inner$ mm, $W = cos^2 (pi (abs(zeta) - #window-inner "mm")\/(#(2 * (window-outer - window-inner)) "mm"))$ for $#window-inner "mm" < abs(zeta) < #window-outer "mm"$, and $W = 0$ beyond.
 
 The window is necessary because the potentials fall more slowly than the fields.
@@ -287,6 +289,7 @@ The Meep script lies in the folder of E28.
   $ <E28-continuum-potential>
   (deduction: write the factor $(k_x^2 + k_y^2 + k_z^2\/gamma^2)^(-1)$ of @E24-bunch-and-box as $integral_0^oo e^(-s (k_x^2 + k_y^2 + k_z^2\/gamma^2)) dd(s)$ and transform each Gaussian back).
   The solver starts in the steady state of its mesh, so the two starts differ by terms of the second order in the cell widths.
+  Where $W$ falls they also differ in $E_z$: the potentials $W (phi + c)$ of the solver give $W E_z - W' (phi + c)\/gamma^2$ (deduction, @E28-start).
 - *Output.* At the step $N$, with $vb(H)$ synchronized to the time of $vb(E)$ @oskooi2010meep[Section 3], the script reads the sample places of `snapshot.csv` of each run of @E28-run-table and writes $E_x$, $E_z$ and $H_y$ at these places (`get_field_point`, which interpolates linearly between the Yee points).
 
 == Experiment E28 measurements <E28-measurements>
@@ -329,7 +332,7 @@ They show what the window of the start costs, and that the dielectric starts wit
 *Expected behaviour.* These are predictions with their arguments, as in E25 (@E25-expected-section).
 - *meas01.* $op("err")_F$ falls at second order with $p$ as long as it is large against $u_F\/3$. An $op("err")_F$ of this size no longer shows which program is closer to the continuum, and it need not fall further. Close to the edge the order is lower in both programs: Meep states an error between the first and the second order at sharp corners @oskooi2010meep[Section 3].
 - *meas02.* $theta$ is below $theta_"c"$ and approaches it as the bunch moves on, because the front is short and bends into the edge wave. $theta - theta^"Meep"$ falls at second order.
-- *meas03.* $C$ has the size of the rounding error. $G$ and $Gamma$ are exactly zero in the dielectric at step 0. Where $W$ falls, $Gamma$ is above the rounding error from step 0 (@E28-start), and $G$ follows from it by @E25-gauge-recurrence. Both stay bounded.
+- *meas03.* $C$ has the size of the rounding error. $G$ is exactly zero in the dielectric at step 0. $Gamma$ is too, except in the cell layer beside the entry interface: there it takes $E_z$ on the entry interface, which comes from $phi$ of the vacuum cell in front of it, where $W > 0$. Where $W$ falls, $Gamma$ is above the rounding error from step 0 (@E28-start), and $G$ follows from it by @E25-gauge-recurrence. Both stay bounded.
 
 == Experiment E28 saved output and analysis <E28-output>
 All field values are in the normalized units of the solver. `run.json` is the shared run record with $M$, $h_t\/h_"max"$, the largest error estimate of the integrals of the start and the scales of `UnitSystem`.
@@ -346,7 +349,7 @@ All field values are in the normalized units of the solver. `run.json` is the sh
   [`planes.bin`, \ `planes.json`],
   [For figures and later analysis, not for a measurement: all six components of $vb(E)^(M-1\/2)$ and $vb(B)^(M-1\/2)$, each at its own place, as 32-bit floating-point numbers, for whole cell layers of the box.
     These are the layers $j$ with the lower faces $y = #plane-y.map(str).join(", ")$ mm, the layers $i$ with the lower faces $x = #plane-x.map(str).join(", ")$ mm and the layers $k$ with the lower faces $z = #plane-z.map(str).join(", ")$ mm (#rounded(plane-megabytes(levels.last()), digits: 0) MB on $p = #levels.last()$). `planes.json` lists the arrays with their shapes and places.],
-  [`field_T.pvti`], [On $p = #whole-box-levels.map(str).join(" and ")$: $vb(E)^(M-1\/2)$ and $vb(B)^(M-1\/2)$ of the whole box, written by `FieldOutput` (#whole-box-levels.map(p => rounded(whole-box-gigabytes(p), digits: 1)).join(" and ") GB).],
+  [`field_T/field_T-<M>.pvti`, \ `field_T/field_T.pvti.series`], [On $p = #whole-box-levels.map(str).join(" and ")$: $vb(E)^(M-1\/2)$ and $vb(B)^(M-1\/2)$ of the whole box, written by `FieldOutput` (#whole-box-levels.map(p => rounded(whole-box-gigabytes(p), digits: 1)).join(" and ") GB).],
   [`meep_r<r>_<input>.csv`], [Written by the Meep script: the rows of `snapshot.csv` of the run `<input>` with the values of Meep at the level $r$.],
   [`meep_r<r>_planes.h5`, \ #raw("meep_r" + str(meep-levels.first()) + "_field.h5")], [Written by the Meep script at $T$: the six field components on the same planes with their places on the grid of Meep, and for $r = #meep-levels.first()$ in the whole box.],
 )

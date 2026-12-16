@@ -105,6 +105,39 @@ For E25.meas08 it checks that the gauge residual and the residual of Gauss's law
 in the cells of E25.meas08, with the dielectric.
 It uses the `unit` label. [E25 checks](../experiments/E25_rigid_bunch_beside_planar_dielectric/test_checks.cpp)
 
+`chdr.experiments.e28.checks` and its `mpi2` variant check that the four E28 inputs are valid,
+have the normalized charge \f$-1\f$ and give the cell counts and the last solve \f$M\f$
+of the table of the runs in E28.typ,
+that 12 inputs which each break one rule are refused, and,
+in a box smaller than that of E28 on 2 cells per millimeter,
+that exactly the cells with \f$x < 0\f$ and \f$z > z_\mathrm M\f$ have \f$\varepsilon_r = 2.13\f$,
+that the source has no \f$J_x\f$ or \f$J_y\f$,
+that \f$\rho\f$ and \f$J_z\f$ of three cells at the bunch equal E25.typ,
+Eq. (E25-amounts), for one bunch to \f$10^{-12}\f$,
+and that a time step other than \f$T/(M - 1/2)\f$ and a box that is periodic along z are refused.
+It also checks the start of E28.typ:
+the window at seven distances on both sides of the bunch,
+that the 10-point and the 16-point rule give the same integral over \f$k_y\f$ of the line
+\f$m = 0\f$ to \f$10^{-11}\f$ on the box of E28 at \f$p = 2\f$,
+that one solve keeps the start to \f$10^{-12}\f$ in the vacuum cells with \f$z \le 16\f$ mm
+of a small box,
+and that the start leaves every cell of the dielectric at exactly zero.
+For the compared window of E28.meas01 it checks on every level the number of samples of
+\f$E_x\f$, \f$E_z\f$ and \f$B_y\f$ along x and z against the bounds of E28.typ written out by
+hand, with the first and the last sample inside and their neighbors outside.
+It checks that a window beyond the box is refused,
+and that the gathered samples of each of the six components come from its own field and cells,
+for parts of a y-layer, for a whole x-layer and for a whole z-layer,
+also when the samples extend over two ranks and when the lower or the upper rank owns none of them.
+For `planes.bin` it checks on every level, in the boxes of E28 and E28-L,
+that there are 66 arrays, each one whole cell layer of the box
+along the axis and at the lower face of E28.typ written out by hand,
+and that a layer between cell faces is refused.
+For E28.meas03 it checks cell by cell that the residuals use exactly the cells
+at least two cells from every Mur face,
+and all cells along z when z is periodic, as in E25.meas08.
+It uses the `unit` label. [E28 checks](../experiments/E28_rigid_bunch_past_dielectric_edge/test_checks.cpp)
+
 "Reference" names what the test compares the code with:
 
 | Reference | Meaning |

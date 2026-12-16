@@ -105,7 +105,8 @@ namespace chdr::experiments::e25 {
                 && std::isfinite(node.to_float64()))
                 return node.to_float64();
         }
-        throw std::invalid_argument(std::string("E25 needs a finite number parameter ") + name);
+        throw std::invalid_argument(std::string("The input needs a finite number parameter ")
+                                    + name);
     }
 
     /** @brief The value in normalized units of a whole multiple of 1/p, or an exception.
@@ -115,7 +116,7 @@ namespace chdr::experiments::e25 {
     inline double onCellFaces(double value, int cellsPerMillimeter, const char* name) {
         const double cells = value * cellsPerMillimeter;
         if (std::abs(cells - std::round(cells)) > 1e-9)
-            throw std::invalid_argument(std::string("E25 needs ") + name
+            throw std::invalid_argument(std::string("The box needs ") + name
                                         + " on a plane of cell faces of the level");
         return std::round(cells) / cellsPerMillimeter;
     }
@@ -140,7 +141,7 @@ namespace chdr::experiments::e25 {
         const double beta =
             gamma > 1.0 ? std::sqrt(gamma - 1.0) * std::sqrt(gamma + 1.0) / gamma : 0.0;
         if (!std::isfinite(gamma) || !(beta > 0.0 && beta < 1.0))
-            throw std::invalid_argument("E25 needs a finite gamma > 1 with beta < 1");
+            throw std::invalid_argument("The bunch needs a finite gamma > 1 with beta < 1");
         return beta;
     }
 
@@ -165,10 +166,11 @@ namespace chdr::experiments::e25 {
     inline void requireScales(const input::ChdrYamlRunInput& request) {
         const auto& units = request.units_m;
         if (!units.isSI() || std::abs(units.lengthFactor() - 1e-3) > 1e-15)
-            throw std::invalid_argument("E25 needs SI units with length_m 0.001");
+            throw std::invalid_argument("The input needs SI units with length_m 0.001");
         const double charge = std::abs(numberParameter(request, "charge_C"));
         if (std::abs(units.chargeFactor() - charge) > 1e-12 * charge)
-            throw std::invalid_argument("E25 needs charge_density_C_m3 = |charge_C| / length_m^3");
+            throw std::invalid_argument(
+                "The input needs charge_density_C_m3 = |charge_C| / length_m^3");
     }
 
     /// Refuse a bunch that does not lie in the vacuum or a permittivity below one.
@@ -307,17 +309,26 @@ namespace chdr::experiments::e25 {
             .timeStep_m       = timeStep};
     }
 
-    /// Refuse a solver whose configuration differs from E25.typ, with its faces of the box.
-    inline void requireConfiguration(const Solver& solver) {
-        const auto& layout = solver.A_n.getLayout();
-        if (layout.isPeriodic(0) || layout.isPeriodic(1) || !layout.isPeriodic(2))
-            throw std::invalid_argument("E25 needs Mur faces along x and y and a periodic z");
+    /** @brief Refuse a solver whose scheme differs from solverSettings(): O1VS with
+     * \f$\alpha = 1\f$, the Standard stencil, R2 and the staggered placement, with a material.
+     * @details The residuals of E25.meas08 need this scheme, whatever the faces of the box are.
+     */
+    inline void requireScheme(const Solver& solver) {
         if (Solver::stencil() != solver::Stencil::Standard || !solver.hasMaterial()
             || solver.formulationParameters().formulation_m != solver::MaterialFormulation::O1VS
             || solver.formulationParameters().alpha_m != 1.0
             || solver.ebReconstructionConvention() != EBReconstructionConvention::R2
             || solver.spatialDiscretization() != SpatialDiscretization::Staggered)
-            throw std::invalid_argument("E25 needs O1VS, alpha 1, Standard, R2 and staggered");
+            throw std::invalid_argument(
+                "The solver must use O1VS, alpha 1, the Standard stencil, R2 and staggered");
+    }
+
+    /// Refuse a solver whose configuration differs from E25.typ, with its faces of the box.
+    inline void requireConfiguration(const Solver& solver) {
+        const auto& layout = solver.A_n.getLayout();
+        if (layout.isPeriodic(0) || layout.isPeriodic(1) || !layout.isPeriodic(2))
+            throw std::invalid_argument("E25 needs Mur faces along x and y and a periodic z");
+        requireScheme(solver);
     }
 
     /** @brief Refuse a time step that is not \f$L_z/(\beta M)\f$ with the smallest M.
