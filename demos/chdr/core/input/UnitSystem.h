@@ -16,6 +16,12 @@ namespace chdr::input {
      * the potential definitions give \f$\phi_0=E_0L_0\f$ and
      * \f$A_0=B_0L_0\f$. These are deductions from
      * [fitzpatrick2014ClassicalElectromagnetism, Eqs. (1.1), (1.3), (1.11)-(1.16)].
+     * A charge is the volume integral of the charge density, so its scale is
+     * \f$Q_0=\rho_0L_0^3\f$. Substitution of \f$\rho=\rho_0\tilde\rho\f$,
+     * \f$\mathbf x=L_0\tilde{\mathbf x}\f$, \f$t=t_0\tilde t\f$ and
+     * \f$\mathbf J=J_0\tilde{\mathbf J}\f$ into the continuity equation
+     * [fitzpatrick2014ClassicalElectromagnetism, Eq. (1.7)] gives unit coefficients for
+     * \f$J_0=\rho_0L_0/t_0=c\rho_0\f$ (deduction).
      * For the linear, nondispersive nonmagnetic model, physical field energy uses
      * \f$U_0=\varepsilon_0 E_0^2L_0^3\f$, by substituting the field and volume
      * scales into [fitzpatrick2014ClassicalElectromagnetism, Eq. (1.109), p. 20;
@@ -43,6 +49,21 @@ namespace chdr::input {
         double velocityFactor() const { return isSI() ? SPEED_OF_LIGHT_SI : 1.0; }
         /// Multiply code frequency by this factor to obtain inverse seconds in SI mode.
         double frequencyFactor() const { return 1.0 / timeFactor(); }
+
+        /// Multiply code charge by this factor to obtain coulombs in SI mode.
+        double chargeFactor() const {
+            const long double length = length_m;
+            return isSI() ? static_cast<double>(chargeDensityScale_m * length * length * length)
+                          : 1.0;
+        }
+        /// Multiply code charge density by this factor to obtain coulombs per cubic metre in SI
+        /// mode.
+        double chargeDensityFactor() const { return isSI() ? chargeDensityScale_m : 1.0; }
+        /// Multiply code current density by this factor to obtain amperes per square metre in SI
+        /// mode.
+        double currentDensityFactor() const {
+            return isSI() ? chargeDensityScale_m * SPEED_OF_LIGHT_SI : 1.0;
+        }
 
         /// Multiply code electric field by this factor to obtain volts per metre in SI mode.
         double electricFactor() const {
@@ -83,9 +104,10 @@ namespace chdr::input {
                 throw std::invalid_argument("Unit system must be normalized or si");
             if (!isSI())
                 return;
-            for (double factor : {length_m, chargeDensityScale_m, timeFactor(), frequencyFactor(),
-                                  electricFactor(), magneticFactor(), scalarPotentialFactor(),
-                                  vectorPotentialFactor(), energyFactor()})
+            for (double factor :
+                 {length_m, chargeDensityScale_m, timeFactor(), frequencyFactor(), chargeFactor(),
+                  currentDensityFactor(), electricFactor(), magneticFactor(),
+                  scalarPotentialFactor(), vectorPotentialFactor(), energyFactor()})
                 if (!std::isfinite(factor) || factor <= 0)
                     throw std::invalid_argument(
                         "SI normalization scales must yield finite positive factors");

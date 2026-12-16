@@ -1,0 +1,11 @@
+schema_version: 1
+case: E25-C
+units: {system: si, length_m: 1.0e-3, charge_density_C_m3: 5.0}
+parameters:
+  kinetic_energy_eV: 6.0e7
+  charge_C: -5.0e-9
+  sigma_z_m: 3.0e-3
+  sigma_perp_m: 5.0e-4
+  epsilon_r: 1.0
+  cells_per_m: 4000
+output: {directory: E25-control-p4}

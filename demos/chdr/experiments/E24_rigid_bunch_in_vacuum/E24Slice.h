@@ -60,6 +60,20 @@ namespace chdr::experiments::e24 {
         struct Zero {
             KOKKOS_INLINE_FUNCTION double operator()(int, int, int) const { return 0.0; }
         };
+
+        /// The largest density of the continuum field on the layer, over all ranks.
+        inline double largest(const Kokkos::View<double**>& reference, Solver& solver) {
+            double peak  = 0.0;
+            const int ni = reference.extent(1);
+            Kokkos::parallel_reduce(
+                "E24 slice peak", reference.extent(0) * ni,
+                KOKKOS_LAMBDA(int n, double& partial) {
+                    partial = Kokkos::max(partial, reference(n / ni, n % ni));
+                },
+                Kokkos::Max<double>(peak));
+            MPI_Allreduce(MPI_IN_PLACE, &peak, 1, MPI_DOUBLE, MPI_MAX, solver.A_n.getLayout().comm);
+            return peak;
+        }
     }  // namespace sliceDetail
 
     /** @brief Compute the frames and write slice.bin and slice_frames.csv.
@@ -95,7 +109,7 @@ namespace chdr::experiments::e24 {
         void sample(Solver& solver) {
             auto slice = densities(solver);
             if (frameCount_m == 0)
-                peak_m = largest(slice.reference_m, solver);
+                peak_m = sliceDetail::largest(slice.reference_m, solver);
             const auto frame     = gather(slice, solver);
             const long long step = solver.completedSolves();
             const double time    = solver.labelTime(Quantity::Electric, step);
@@ -145,20 +159,6 @@ namespace chdr::experiments::e24 {
                                       sliceDetail::Zero{}, sliceDetail::Zero{});
             Kokkos::fence();
             return slice;
-        }
-
-        /// The largest density of the continuum field on the layer, over all ranks.
-        double largest(const Kokkos::View<double**>& reference, Solver& solver) const {
-            double peak  = 0.0;
-            const int ni = reference.extent(1);
-            Kokkos::parallel_reduce(
-                "E24 slice peak", reference.extent(0) * ni,
-                KOKKOS_LAMBDA(int n, double& partial) {
-                    partial = Kokkos::max(partial, reference(n / ni, n % ni));
-                },
-                Kokkos::Max<double>(peak));
-            MPI_Allreduce(MPI_IN_PLACE, &peak, 1, MPI_DOUBLE, MPI_MAX, solver.A_n.getLayout().comm);
-            return peak;
         }
 
         /// The whole frame on rank zero, in the order [density][k][i].

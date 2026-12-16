@@ -76,6 +76,9 @@ namespace chdr::output {
             node["physical_field_energy"] = units.energyFactor();
             node["velocity"]              = units.velocityFactor();
             node["frequency"]             = units.frequencyFactor();
+            node["charge"]                = units.chargeFactor();
+            node["charge_density"]        = units.chargeDensityFactor();
+            node["current_density"]       = units.currentDensityFactor();
         }
 
         /// Gather the actual owned index ranges, including automatic MPI decomposition.

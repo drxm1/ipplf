@@ -36,7 +36,7 @@ namespace chdr::experiments::e01e02 {
          * the field's execution/memory spaces and stores one scalar per global z cell.
          */
         template <class Field>
-        auto ownedLine(Field& field, unsigned component) {
+        Kokkos::View<double*, Kokkos::HostSpace> ownedLine(Field& field, unsigned component) {
             const auto local  = field.getLayout().getLocalNDIndex();
             const auto global = field.getLayout().getDomain();
             const auto view   = field.getView();

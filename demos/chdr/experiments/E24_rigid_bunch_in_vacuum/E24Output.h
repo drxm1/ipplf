@@ -22,15 +22,17 @@ namespace chdr::experiments::e24 {
     /// A CSV table that rank zero writes. Every rank calls row() in the same order.
     class RootTable {
     public:
+        /// Open the table on rank zero. A failure message begins with the name `experiment`.
         RootTable(const std::string& directory, const char* name, const char* header,
-                  MPI_Comm communicator)
-            : communicator_m(communicator) {
+                  MPI_Comm communicator, const char* experiment = "E24")
+            : communicator_m(communicator)
+            , experiment_m(experiment) {
             e18e19::outputDetail::onRoot(
                 communicator_m,
                 [&] {
                     e18e19::outputDetail::openCsv(file_m, directory, name, header);
                 },
-                "E24");
+                experiment_m);
         }
 
         template <class First, class... Rest>
@@ -42,7 +44,7 @@ namespace chdr::experiments::e24 {
                     ((file_m << ',' << rest), ...);
                     file_m << '\n';
                 },
-                "E24");
+                experiment_m);
         }
 
         /// Make the rows of an observation visible while the run continues.
@@ -52,7 +54,7 @@ namespace chdr::experiments::e24 {
                 [&] {
                     file_m.flush();
                 },
-                "E24");
+                experiment_m);
         }
 
         void finish() {
@@ -61,11 +63,12 @@ namespace chdr::experiments::e24 {
                 [&] {
                     file_m.close();
                 },
-                "E24");
+                experiment_m);
         }
 
     private:
         MPI_Comm communicator_m;
+        const char* experiment_m;
         std::ofstream file_m;
     };
 

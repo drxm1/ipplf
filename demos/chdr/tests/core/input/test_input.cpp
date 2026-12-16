@@ -1,7 +1,7 @@
 /** @file test_input.cpp
  * @brief Check strict common input and one independently evaluated SI normalization.
  * @details readRunInput() reads temporary YAML files. It must throw std::invalid_argument for
- * 8 malformed run or observation entries and for 7 invalid unit declarations, and
+ * 8 malformed run or observation entries and for 8 invalid unit declarations, and
  * booleanParameter() must throw for 3 non-boolean values. The YAML-only selector rejects
  * missing, positional and mixed arguments. A missing file and unclosed YAML must throw.
  * The valid input checks partial schedule overrides. For \f$L_0 = 1\f$ mm and
@@ -120,11 +120,22 @@ namespace {
         checkInputFiles();
     }
 
+    /// Normalized mode returns unit factors also when its scales differ from one.
+    void checkNormalizedFactors() {
+        const UnitSystem units{"normalized", 0.001, 8.8541878188e-9};
+        for (double factor : {units.lengthFactor(), units.timeFactor(), units.electricFactor(),
+                              units.magneticFactor(), units.energyFactor(), units.chargeFactor(),
+                              units.chargeDensityFactor(), units.currentDensityFactor()})
+            EXPECT_DOUBLE_EQ(factor, 1.0);
+    }
+
     /** @brief A millimetre scale with one volt per metre for unit code electric field.
      * @details The fixed values below evaluate the normalization derived in UnitSystem,
      * \f$t_0 = L_0/c\f$, \f$E_0 = \rho_0L_0/\varepsilon_0\f$, \f$B_0 = E_0/c\f$,
-     * \f$\phi_0 = E_0L_0\f$, \f$A_0 = B_0L_0\f$ and \f$U_0 = \varepsilon_0E_0^2L_0^3\f$
-     * [fitzpatrick2014ClassicalElectromagnetism, Eqs. (1.1), (1.3), (1.11)-(1.16), (1.109)],
+     * \f$\phi_0 = E_0L_0\f$, \f$A_0 = B_0L_0\f$, \f$U_0 = \varepsilon_0E_0^2L_0^3\f$,
+     * \f$Q_0 = \rho_0L_0^3\f$ and \f$J_0 = c\rho_0\f$
+     * [fitzpatrick2014ClassicalElectromagnetism, Eqs. (1.1), (1.3), (1.7), (1.11)-(1.16),
+     * (1.109)],
      * with the CODATA 2022 values of \f$c\f$ and \f$\varepsilon_0\f$
      * [mohr2025Codata2022, Table XXXIII, p. 025002-45], not the implementation's factor methods.
      * They detect missing powers of length and confusion between scalar/vector potentials.
@@ -139,22 +150,28 @@ namespace {
         EXPECT_NEAR(units.energyFactor(), 8.8541878188e-21, 3e-35);
         EXPECT_DOUBLE_EQ(units.velocityFactor(), 299792458.0);
         EXPECT_DOUBLE_EQ(units.frequencyFactor(), 299792458000.0);
+        EXPECT_DOUBLE_EQ(units.chargeFactor(), 8.8541878188e-18);
+        EXPECT_DOUBLE_EQ(units.chargeDensityFactor(), 8.8541878188e-9);
+        EXPECT_DOUBLE_EQ(units.currentDensityFactor(), 2.654418729791711);
         EXPECT_DOUBLE_EQ(UnitSystem{}.energyFactor(), 1.0);
+        checkNormalizedFactors();
     }
 
     /// Check explicit scales and conversion overflow before any application allocates fields.
     void checkInvalidSI() {
         const std::string prefix = "schema_version: 1\ncase: coarse\nunits: ";
-        for (const std::string units : {"{system: si}", "{system: si, length_m: 0.001}",
-                                        "{system: si, length_m: -1, charge_density_C_m3: 1}",
-                                        "{system: si, length_m: 1e300, charge_density_C_m3: 1e300}",
-                                        "{system: si, length_m: wrong, charge_density_C_m3: 1}",
-                                        "{system: cgs}", "{system: normalized, length_m: 1}"})
+        for (const std::string units :
+             {"{system: si}", "{system: si, length_m: 0.001}",
+              "{system: si, length_m: -1, charge_density_C_m3: 1}",
+              "{system: si, length_m: 1e300, charge_density_C_m3: 1e300}",
+              "{system: si, length_m: 1e-150, charge_density_C_m3: 1e305}",
+              "{system: si, length_m: wrong, charge_density_C_m3: 1}", "{system: cgs}",
+              "{system: normalized, length_m: 1}"})
             EXPECT_THROW(parseYaml(prefix + units + "\n"), std::invalid_argument) << units;
     }
 
     /// SI factors for 1 mm and \f$\rho_0 = 8.8541878188\times10^{-9}\ \mathrm{C\,m^{-3}}\f$, the
-    /// duration-to-step conversion with step 0.25, and 7 invalid unit declarations.
+    /// duration-to-step conversion with step 0.25, and 8 invalid unit declarations.
     TEST(RunInput, SIUnitsAndDuration) {
         auto input = parseYaml(
             "schema_version: 1\ncase: coarse\n"
