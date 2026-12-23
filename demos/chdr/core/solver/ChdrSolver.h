@@ -247,6 +247,24 @@ namespace chdr::solver {
                 this->setMurCellSpeeds(localMurSpeeds<PotentialSolverBase>(owner));
         }
 
+        /** @brief Use a prepared periodic O1-VS update with unit gauge coefficient.
+         * @details The subcell material samples are available at setup only. The caller
+         * transfers the resulting update, including its step bound. The histories, source
+         * and reconstructed fields retain the staggered R2 contract. The update must
+         * have been prepared for the source mesh and layout.
+         */
+        ChdrSolver(AJFourFieldsType& source, EMFieldsType& electric, EMFieldsType& magnetic,
+                   std::unique_ptr<MaterialUpdate> periodicO1VS)
+            requires(std::is_same_v<PotentialSolverBase, StandardSolverPeriodic>)
+            : ChdrSolver(source, electric, magnetic, EBReconstructionConvention::R2,
+                         SpatialDiscretization::Staggered) {
+            if (!periodicO1VS || !source.getLayout().isAllPeriodic_m)
+                throw IpplException("ChdrSolver", "Need a periodic O1-VS update and layout");
+            formulationParameters_m   = {MaterialFormulation::O1VS, 1.0};
+            homogeneousPermittivity_m = std::numeric_limits<double>::quiet_NaN();
+            update_m                  = std::move(periodicO1VS);
+        }
+
         /// The service adapter borrows this solver's address; bindings cannot be copied or moved.
         ChdrSolver(const ChdrSolver&)            = delete;
         ChdrSolver& operator=(const ChdrSolver&) = delete;
