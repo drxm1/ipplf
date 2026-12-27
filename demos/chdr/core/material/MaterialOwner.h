@@ -5,6 +5,7 @@
 #include "Ippl.h"
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <memory>
@@ -39,6 +40,64 @@ namespace chdr::material {
         { sample(point) } -> std::same_as<EpsilonrType>;
     };
 
+    /** @brief Treatment of the cells that a dielectric interface cuts.
+     * @details Disabled gives every cell the permittivity of its center, and the solver evolves
+     * the harmonic face permittivity of these values (HarmonicFace). Diagonal replaces that
+     * coefficient at each cell face beside a cut cell by the projected permittivity of
+     * projectedPermittivity(). A cell is cut if the reconstruction finds one interface plane in
+     * it (reconstruction::CellKind::Cut).
+     */
+    enum class SmoothingTreatment {
+        Disabled,
+        Diagonal
+    };
+
+    /** @brief A permittivity sampler that the given treatment can use.
+     * @details Disabled reads the cell centers only and accepts every PermittivitySampler. A
+     * treatment that reconstructs interfaces evaluates the map between the cell centers too, so
+     * its sampler also satisfies PermittivityFunction.
+     */
+    template <class Sampler, SmoothingTreatment Treatment>
+    concept PermittivitySamplerFor =
+        PermittivitySampler<Sampler>
+        && (Treatment == SmoothingTreatment::Disabled || PermittivityFunction<Sampler>);
+
+    /// Stable host label of a treatment for run records.
+    inline const char* smoothingTreatmentName(SmoothingTreatment treatment) {
+        switch (treatment) {
+            case SmoothingTreatment::Disabled:
+                return "disabled";
+            case SmoothingTreatment::Diagonal:
+                return "diagonal";
+        }
+        return "unknown";
+    }
+
+    /** @brief Select a smoothing treatment at compile time, as the last argument of the
+     * constructor of MaterialOwner.
+     * @details Only declared here. core/material/Smoothing.h defines it together with the
+     * constructor that it selects, so a program that names a treatment includes that header.
+     */
+    template <SmoothingTreatment Treatment>
+    struct Smoothing;
+
+    /** @brief Numbers of owned cells with a dielectric interface, over all ranks.
+     * @details All three are zero for an owner without a smoothing treatment, which looks for
+     * no interface.
+     */
+    struct InterfaceCounts {
+        /// Cells with one reconstructed interface plane.
+        std::uint64_t cut_m = 0;
+        /// Cells with jumps of the permittivity that admit no single plane. They keep the
+        /// permittivity of their center.
+        std::uint64_t flagged_m = 0;
+        /// Cut cells in the outer layers of an open axis. They are treated as uncut.
+        std::uint64_t margin_m = 0;
+
+        /// Cut cells outside the margin. The treatment is in effect if this number is not zero.
+        std::uint64_t smoothed() const { return cut_m - margin_m; }
+    };
+
     /** @brief Global statistics of the owned relative-permittivity samples in epsilon_m, excluding
      * ghosts.
      * @details Nonfinite cells are excluded from extrema and clear allFinite.
@@ -48,6 +107,12 @@ namespace chdr::material {
      *
      * It considers the `relative permittivity` values stored in `epsilon_m`,
      * sampled by a map functor at cell centres.
+     *
+     * For an owner with a smoothing treatment other than Disabled, minimum_m, maximum_m and
+     * allFinite_m also cover every position between the cell centers that the interface
+     * reconstruction evaluated. A body that no cell center meets can then still make the map
+     * inhomogeneous, if the reconstruction evaluates a position inside it. The marked count and
+     * both checksums describe the centers in every case.
      */
     struct MapStatistics {
         /// Extrema of finite values, e.g. {1, 2.13} if it contains both vacuum and the 2.13=epsilon
@@ -340,6 +405,23 @@ namespace chdr::material {
             detail::synchronize(epsilon_m);
             verify(samplePermittivity);
         }
+
+        /** @brief Construct the cell map as above, then prepare the selected smoothing treatment.
+         * @param samplePermittivity For a treatment other than Disabled it also satisfies
+         * PermittivityFunction. Its position overload must return the bits of the cell sampler
+         * at every cell center.
+         * @details Defined in core/material/Smoothing.h. Disabled adds nothing to the
+         * three-argument constructor. Collective.
+         * @throws std::invalid_argument On all ranks, if a treatment other than Disabled
+         * evaluates a value that is not finite and positive, or if the position overload of the
+         * sampler disagrees with its cell overload (reconstruction::reconstruct()).
+         * @throws std::overflow_error On all ranks, if one rank has more interface cells than
+         * its local index holds.
+         */
+        template <class Sampler, SmoothingTreatment Treatment>
+            requires PermittivitySamplerFor<Sampler, Treatment>
+        MaterialOwner(Mesh& mesh, Layout& layout, const Sampler& samplePermittivity,
+                      Smoothing<Treatment>);
         MaterialOwner(const MaterialOwner&)            = delete;
         MaterialOwner& operator=(const MaterialOwner&) = delete;
         MaterialOwner(MaterialOwner&&)                 = delete;
@@ -351,6 +433,33 @@ namespace chdr::material {
         const MapStatistics& statistics() const { return statistics_m; }
         Mesh& mesh() const { return epsilon_m.get_mesh(); }
         Layout& layout() const { return epsilon_m.getLayout(); }
+
+        /// Treatment that the constructor was given. Disabled without a Smoothing argument.
+        SmoothingTreatment requestedTreatment() const { return requested_m; }
+        /** @brief Treatment that is in effect for this map.
+         * @details The requested treatment if at least one cell of any rank is cut outside the
+         * margin of the open axes, and Disabled otherwise. The decision reads the count of cut
+         * cells and compares no face value. With Disabled the owner holds no field of a
+         * smoothing treatment, and material::facePermittivity() gives the harmonic rule.
+         */
+        SmoothingTreatment effectiveTreatment() const {
+            return diagonal_m[0] ? requested_m : SmoothingTreatment::Disabled;
+        }
+        /// Cut, flagged and margin cells that the requested treatment found.
+        const InterfaceCounts& interfaceCounts() const { return counts_m; }
+        /** @brief Diagonal face permittivity of the effective treatment, normal to one axis.
+         * @details Entry \f$\mathbf i\f$ belongs to the positive cell face of cell
+         * \f$\mathbf i\f$, with valid ghosts. Consumers call material::facePermittivity(),
+         * which selects between this field and the harmonic rule.
+         * @throws std::out_of_range If effectiveTreatment() is Disabled, or if axis is not 0, 1
+         * or 2.
+         */
+        ScalarFieldConstView diagonalFace(unsigned axis) const {
+            const auto& field = diagonal_m.at(axis);
+            if (!field)
+                throw std::out_of_range("No smoothing treatment is in effect for this map");
+            return field->getView();
+        }
 
         /** @brief Return the cached common relative permittivity, without communication.
          * @throws std::invalid_argument If the cached extrema fail homogeneous().
@@ -425,11 +534,14 @@ namespace chdr::material {
             return found->second.field_m->getView();
         }
 
-        /// Local allocation spans, including halos and cached fields, in bytes.
+        /// Local allocation spans in bytes, including halos, cached fields and the face fields of
+        /// a smoothing treatment.
         std::uint64_t allocatedBytes() const {
             std::uint64_t spans = epsilon().span();
             for (const auto& entry : cache_m)
                 spans += entry.second.field_m->getView().span();
+            for (const auto& field : diagonal_m)
+                spans += field ? field->getView().span() : 0;
             return spans * sizeof(double);
         }
 
@@ -442,6 +554,11 @@ namespace chdr::material {
         ScalarField epsilon_m;
         MapStatistics statistics_m;
         mutable std::unordered_map<std::string, CacheEntry> cache_m;
+        SmoothingTreatment requested_m = SmoothingTreatment::Disabled;
+        InterfaceCounts counts_m;
+        /// Face fields of the effective treatment along x, y and z. All null for Disabled. They
+        /// are no entries of cache_m, whose names belong to rules of the center values alone.
+        std::array<std::unique_ptr<ScalarField>, 3> diagonal_m;
 
     public:
         // NVCC requires public enclosing functions for extended device lambdas.

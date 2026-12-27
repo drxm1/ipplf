@@ -8,7 +8,8 @@ Every SI number (record factors, VTK origin, spacing and time labels, E_raw, B_r
 columns, plane spectra) must equal the code-unit number times its factor within a relative
 tolerance of 2e-12. File names, step lists, extents and record fields must be equal, and the
 time step of the run record must equal the VTK dt exactly. The solver section of each record
-must hold the stability bound of its mesh and the way in which the time step was chosen.
+must hold the stability bound of its mesh and the way in which the time step was chosen, and
+the entries of the material law for a run without a smoothing treatment.
 CTest entry: chdr.input.runs.si, which exists only when CMake finds Python 3.
 
 Scale substitutions: fitzpatrick2014ClassicalElectromagnetism, Eqs. (1.1), (1.3),
@@ -181,6 +182,26 @@ def check_time_step(record, selection):
     close(solver['time_step'], solver['safety_factor'] * solver['time_step_bound'], 'time step')
 
 
+def check_material_law(record, formulation):
+    """Compare the entries of the material law with a run that selects no smoothing treatment.
+
+    chdr-vacuum-wave has no material update and none of these entries. interface-movies and
+    planar-interface evolve O1-VS: both names of the treatment are 'disabled', no cell count is
+    written because no interface was looked for, and both bounds are one
+    (output::run_record_detail::materialLawRecord).
+    """
+    solver, counts = record['effective']['solver'], {'cut_cells', 'flagged_cells', 'margin_cells'}
+    bounds = {'scalar_bound', 'transverse_bound', 'bound_scope'}
+    assert solver['formulation'] == formulation and not counts & solver.keys()
+    if formulation == 'Vacuum':
+        assert not (bounds | {'smoothing_requested', 'smoothing'}) & solver.keys()
+        return
+    assert solver['smoothing_requested'] == solver['smoothing'] == 'disabled'
+    assert solver['scalar_bound'] == solver['transverse_bound'] == 1
+    periodic = all(record['effective']['box']['periodic'])
+    assert solver['bound_scope'] == ('periodic_box' if periodic else 'interior')
+
+
 def check_csv_units(stdout, si_stdout, record, si_record):
     assert not stdout.startswith('#') and si_stdout.startswith('# ')
     csv_dt = float(next(csv.DictReader(stdout.splitlines()))['dt'])
@@ -202,6 +223,7 @@ def check_case(binary, directory, movie):
                                         4 * record['effective']['solver']['time_step'] * TIME)
     check_records(record, si_record, 4)
     check_time_step(record, 'safety_factor' if movie else 'explicit')
+    check_material_law(record, 'O1VS' if movie else 'Vacuum')
     assert record['effective']['observations']['fields']['every'] == 3
     assert record['effective']['observations']['diagnostics']['every'] == (2 if movie else 1)
     assert record['effective']['observations']['diagnostics']['include_final'] == 1
@@ -226,6 +248,7 @@ def check_plane(binary, directory):
             close(right[key], left[key], key)
     check_records(record, si_record, record['effective']['requested_steps'])
     check_time_step(record, 'safety_factor')
+    check_material_law(record, 'O1VS')
     for item, system in ((record, 'normalized'), (si_record, 'si')):
         assert item['input']['case'] == 'plane'
         spectra = item['effective']['output']['spectra']

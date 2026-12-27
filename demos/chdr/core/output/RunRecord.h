@@ -29,6 +29,43 @@ namespace chdr::output {
         /// Give the actual temporal reconstruction a stable, readable record label.
         const char* reconstructionName(EBReconstructionConvention convention);
 
+        /** @brief Name the smoothing treatment of a solver with material and its effect.
+         * @details smoothing_requested is the treatment that the program selected, smoothing
+         * the one that is in effect (material::MaterialOwner::effectiveTreatment()). The two
+         * differ if no cell is cut outside the margin of the open axes. cut_cells,
+         * flagged_cells and margin_cells are the numbers of material::InterfaceCounts over all
+         * ranks. They are written only if a treatment was requested: without one no interface
+         * was looked for, and a zero would say that the body cuts no cell.
+         *
+         * scalar_bound and transverse_bound are written for O1-VS only. Each is an upper bound
+         * of the largest squared frequency of the scalar or of the transverse equation,
+         * divided by \f$\kappa^2=4\sum_dh_d^{-2}\f$, its value in the vacuum, and it is not
+         * below one. time_step_bound is the vacuum bound divided by the square root of the
+         * larger of the two, so a larger value means a smaller step. Both are proved for a
+         * periodic box. bound_scope is "periodic_box" then, and "interior" for a box with an
+         * open axis, where they describe the equations away from the Mur rows only.
+         *
+         * The node is taken by reference, because a copy of a conduit_cpp::Node is a separate
+         * tree and the entries would not reach the record.
+         */
+        template <class Solver>
+        void materialLawRecord(conduit_cpp::Node& node, const Solver& state) {
+            const auto& law             = state.materialLaw();
+            node["smoothing_requested"] = material::smoothingTreatmentName(law.requested_m);
+            node["smoothing"]           = material::smoothingTreatmentName(law.effective_m);
+            if (law.requested_m != material::SmoothingTreatment::Disabled) {
+                node["cut_cells"]     = static_cast<conduit_uint64>(law.cells_m.cut_m);
+                node["flagged_cells"] = static_cast<conduit_uint64>(law.cells_m.flagged_m);
+                node["margin_cells"]  = static_cast<conduit_uint64>(law.cells_m.margin_m);
+            }
+            if (state.formulationParameters().formulation_m != solver::MaterialFormulation::O1VS)
+                return;
+            node["scalar_bound"]     = law.scalarBound_m;
+            node["transverse_bound"] = law.transverseBound_m;
+            node["bound_scope"] =
+                state.A_n.getLayout().isAllPeriodic_m ? "periodic_box" : "interior";
+        }
+
         /// Copy solver-selected settings rather than constructor defaults into the record.
         template <class Solver>
         void solverRecord(conduit_cpp::Node node, const Solver& state) {
@@ -43,8 +80,10 @@ namespace chdr::output {
             node["spatial"] = state.spatialDiscretization() == SpatialDiscretization::Staggered
                                   ? "staggered"
                                   : "collocated";
-            if (state.hasMaterial())
+            if (state.hasMaterial()) {
                 node["formulation_alpha"] = state.formulationParameters().alpha_m;
+                materialLawRecord(node, state);
+            }
         }
     }  // namespace run_record_detail
 

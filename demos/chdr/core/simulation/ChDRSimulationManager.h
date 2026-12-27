@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "Manager/BaseManager.h"
+#include "core/material/Smoothing.h"
 #include "core/simulation/SimulationConfig.h"
 #include "core/solver/BoxSetup.h"
 
@@ -39,17 +40,24 @@ namespace chdr::simulation {
          * Material and field storage share one mesh and layout. The solver constructor
          * binds these fields and selects its update; initialize() clears the potential histories
          * and solve count. The explicit safety factor then sets the step used by load().
+         * @tparam Treatment Smoothing treatment of the cells that a dielectric interface cuts,
+         * a constant of the program. Without the argument it is Disabled. The sampler meets
+         * material::PermittivitySamplerFor for this treatment, as the MaterialOwner requires.
+         * The safety factor of the settings then refers to the bound of the smoothed law.
          */
-        template <material::PermittivitySampler Sampler>
+        template <class Sampler,
+                  material::SmoothingTreatment Treatment = material::SmoothingTreatment::Disabled>
+            requires material::PermittivitySamplerFor<Sampler, Treatment>
         ChDRSimulationManager(ChdrCartesianGridSettings box, Sampler samplePermittivity,
-                              ChdrSolverSettings settings = {})
+                              ChdrSolverSettings settings              = {},
+                              material::Smoothing<Treatment> smoothing = {})
             : fields_m(solver::makeBoxFieldContainer(box.cells_m, box.lengths(), box.splitAxis_m,
                                                      box.periodic_m)) {
             applyPartitionSeam(box);
             checkLocalDomain(fields_m.getFL());
             initializeFieldStorage(fields_m);
             owner_m = std::make_unique<material::MaterialOwner>(
-                fields_m.getMesh(), fields_m.getFL(), samplePermittivity);
+                fields_m.getMesh(), fields_m.getFL(), samplePermittivity, smoothing);
             solver_m = makeSolver(settings);
             solver_m->initialize();
             configureTimeStep(settings);

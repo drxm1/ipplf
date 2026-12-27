@@ -180,6 +180,34 @@ namespace chdr::solver {
         return speeds;
     }
 
+    /** @brief The material law that a ChdrSolver evolves, as the run record names it.
+     * @details The solver copies these values at construction. They stay readable after the
+     * MaterialOwner is destroyed. A solver that was constructed without a MaterialOwner holds
+     * the defaults. This includes the vacuum box of ChDRSimulationManager, also when the
+     * program gave the manager a treatment.
+     *
+     * The two bounds belong to O1-VS. Each is an upper bound of the largest squared frequency
+     * of one equation, divided by \f$\kappa^2=4\sum_dh_d^{-2}\f$, its value in the vacuum,
+     * and it is not below one. The stable step of O1VSUpdate is the vacuum bound divided by
+     * the square root of the larger one. Both are proved for a periodic box. With an open
+     * axis they describe the interior equations only. For Homogeneous they keep the value
+     * one and have no meaning: its step follows from HomogeneousUpdate alone.
+     */
+    struct MaterialLawSummary {
+        /// Treatment that the MaterialOwner was given.
+        material::SmoothingTreatment requested_m = material::SmoothingTreatment::Disabled;
+        /// Treatment that is in effect; MaterialOwner::effectiveTreatment().
+        material::SmoothingTreatment effective_m = material::SmoothingTreatment::Disabled;
+        /// Cut, flagged and margin cells over all ranks.
+        material::InterfaceCounts cells_m;
+        /// Bound of the scalar equation, O1VSUpdate::scalarBound(). One if no treatment is in
+        /// effect.
+        double scalarBound_m = 1;
+        /// Bound of the transverse part of the vector equation, O1VSUpdate::transverseBound().
+        /// One if no treatment is in effect.
+        double transverseBound_m = 1;
+    };
+
     /** @brief Own the solve count and reconstruction choice, preserving base slot storage.
      * @tparam PotentialSolverBase StandardSolverPeriodic or NonStandardSolverPeriodic;
      * supplies the potential wave update, three history slots and caller-owned E/B bindings.
@@ -250,8 +278,8 @@ namespace chdr::solver {
          * Base construction receives that description; workspace allocation follows.
          * HomogeneousUpdate copies the uniform permittivity, so it does not retain
          * the owner or a reference to its field. Source and E/B storage remain borrowed.
-         * O1VSUpdate retains reference-counted coefficient views and uses the vacuum
-         * timestep bound documented in O1VSUpdate::maxStableTimeStep.
+         * O1VSUpdate retains reference-counted coefficient views and uses the timestep bound
+         * documented in O1VSUpdate::maxStableTimeStep.
          * @pre O1-VS with Mur faces requires alpha = 1. With matched() or physical(), it
          * assumes one speed on all open faces, vacuum for matched(). Select local() when
          * the permittivity of the outer cells differs from that speed.
@@ -274,6 +302,7 @@ namespace chdr::solver {
                                             ? owner.homogeneousValue()
                                             : std::numeric_limits<double>::quiet_NaN();
             formulationParameters_m   = parameters;
+            materialLaw_m             = summarize(owner);
             if (murSpeed.isLocal() && parameters.formulation_m == MaterialFormulation::O1VS)
                 this->setMurCellSpeeds(localMurSpeeds<PotentialSolverBase>(owner));
         }
@@ -290,8 +319,10 @@ namespace chdr::solver {
          * Both paths write A_np1 from A_n and A_nm1. A direct step() call leaves
          * those slot names, completedSolves() and E/B outputs unchanged; solve()
          * subsequently rotates histories, increments the count and reconstructs E/B.
+         * @throws IpplException As requireAdmittedDefaultStep(), before any field is written.
          */
         void step() override {
+            requireAdmittedDefaultStep();
             if (update_m)
                 update_m->advance(context_m);
             else
@@ -359,6 +390,7 @@ namespace chdr::solver {
          * might maybe slightly improve performance.
          */
         void reconstructEB() {
+            requireAdmittedDefaultStep();
             // Freeze the timestep even when reconstructing initial fields before the first solve.
             // TODO: Not ideal to have to call this at every step, maybe improve this at some point
             // in the future.
@@ -426,6 +458,7 @@ namespace chdr::solver {
             if (completed_m != 0)
                 throw IpplException("ChdrSolver::markHistoryLoaded",
                                     "Initialize before reloading histories");
+            requireAdmittedDefaultStep();
             timeStepLocked_m = true;
             ++historyRevision_m;
         }
@@ -449,6 +482,8 @@ namespace chdr::solver {
         const FormulationParameters& formulationParameters() const {
             return formulationParameters_m;
         }
+        /// The material law that this solver evolves; see MaterialLawSummary. Never throws.
+        const MaterialLawSummary& materialLaw() const { return materialLaw_m; }
         /// Stable formulation label for run records; distinguish the owner-free route.
         const char* formulationName() const {
             return hasMaterial()
@@ -475,7 +510,7 @@ namespace chdr::solver {
          * another mesh, layout or halo width.
          */
         O1VSOperator o1vsOperator(const AJFourFieldsType& level) const {
-            const auto* update = dynamic_cast<const O1VSUpdate*>(update_m.get());
+            const auto* update = o1vsUpdate();
             if (!update)
                 throw IpplException("ChdrSolver::o1vsOperator", "Requires the O1-VS formulation");
             requireMatching(level);
@@ -582,6 +617,51 @@ namespace chdr::solver {
         }
 
     private:
+        /// The O1-VS update of this solver, or null for another formulation or no material.
+        const O1VSUpdate* o1vsUpdate() const {
+            return dynamic_cast<const O1VSUpdate*>(update_m.get());
+        }
+
+        /// The treatment and the cell counts of the owner, and the two bounds of an O1-VS
+        /// update. Call it after update_m is set.
+        MaterialLawSummary summarize(const material::MaterialOwner& owner) const {
+            MaterialLawSummary law{owner.requestedTreatment(), owner.effectiveTreatment(),
+                                   owner.interfaceCounts()};
+            if (const auto* update = o1vsUpdate()) {
+                law.scalarBound_m     = update->scalarBound();
+                law.transverseBound_m = update->transverseBound();
+            }
+            return law;
+        }
+
+        /** @brief Refuse the time step of the base solver if the selected update does not
+         * admit it.
+         * @details initialize() of IPPL's StandardFDTDSolver or NonStandardFDTDSolver sets
+         * its step from the mesh spacings alone. The bound of a smoothed material law can be
+         * smaller (O1VSUpdate::maxStableTimeStep), and a default step at or above it is
+         * refused. A step from setSafetyFactor() passed admitsTimeStep() when it was set, and a
+         * step from setTimeStepUnchecked() is deliberately not examined. The callers test
+         * before they change any state, so the program can still select a step after the
+         * exception.
+         *
+         * Nothing is tested for a solver without a smoothing treatment in effect, so its
+         * behavior is that of the solver before the treatments existed. Its default step is
+         * admitted on every mesh: the Standard default \f$\min_dh_d/2\f$ is below
+         * \f$(\sum_dh_d^{-2})^{-1/2}\ge\min_dh_d/\sqrt3\f$, which is the bound of the vacuum
+         * and of O1-VS and at most the bound of Homogeneous, and the NonStandard default
+         * \f$h_z\f$ is its admitted endpoint.
+         * @throws IpplException If a smoothing treatment is in effect, timeStepSelection() is
+         * BaseDefault and admitsTimeStep() refuses getDt().
+         */
+        void requireAdmittedDefaultStep() const {
+            if (materialLaw_m.effective_m != material::SmoothingTreatment::Disabled
+                && timeStepSelection_m == TimeStepSelection::BaseDefault
+                && !admitsTimeStep(this->getDt()))
+                throw IpplException("ChdrSolver",
+                                    "The default time step is not below the stability bound of "
+                                    "the material law; select a step with setSafetyFactor()");
+        }
+
         /** @brief Set the time step together with the way in which it was chosen.
          * @details setSafetyFactor() and setTimeStepUnchecked() both end here, so the step and
          * its selection cannot differ. The stability interval is not examined here.
@@ -776,6 +856,7 @@ namespace chdr::solver {
         /// Cached material metadata for queries; the formulation owns its numerical data.
         double homogeneousPermittivity_m = 1.0;
         FormulationParameters formulationParameters_m;
+        MaterialLawSummary materialLaw_m;
         long long completed_m                 = 0;
         double overriddenDt_m                 = 0;
         TimeStepSelection timeStepSelection_m = TimeStepSelection::BaseDefault;

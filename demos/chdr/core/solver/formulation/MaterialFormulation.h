@@ -89,6 +89,10 @@ namespace chdr::solver {
      * finite epsilon and alpha at least one, and representable \f$\chi=\alpha\varepsilon^2\f$
      * [chew2014generalizedgauge, Eq. (18)]. Cached extrema make refusals
      * identical on all ranks. The three-argument entry remains homogeneous-only.
+     * For an owner with a smoothing treatment the extrema cover every position that the
+     * interface reconstruction evaluated (material::MapStatistics). Such an owner can therefore
+     * be refused for a permittivity below one between the cell centers, which an owner without
+     * treatment does not see.
      * Open axes require alpha = 1: otherwise transverse and longitudinal waves have
      * different speeds [chew2014generalizedgauge, section 2, text after Eq. (22)].
      * With MurSpeed::matched(), O1-VS Mur assumes vacuum permittivity in the outer
@@ -113,8 +117,9 @@ namespace chdr::solver {
             || !std::isfinite(parameters.alpha_m) || parameters.alpha_m < 1
             || !std::isfinite(parameters.alpha_m * statistics.maximum_m * statistics.maximum_m))
             throw IpplException("validateMaterialUpdate",
-                                "O1VS requires Standard staggered R2, finite epsilon >= "
-                                "1, alpha >= 1 and chi");
+                                "O1VS requires Standard staggered R2, finite epsilon >= 1 at "
+                                "every evaluated position (a smoothing treatment also evaluates "
+                                "positions between the cell centers), alpha >= 1 and chi");
     }
 
     /** @brief Validate and allocate formulation workspace on the prototype's mesh/layout.

@@ -174,12 +174,12 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `core/material` | 10 | 9, 1120 | 10 / 10 |
 | `core/simulation` | 2 | 1, 218 | 3 / 3 |
 | `core/source` | 2 | 1, 151 | 3 / 3 |
-| `core/input` | 2 | 2, 438 | 14 / 14 |
+| `core/input` | 2 | 3, 570 | 14 / 14 |
 | `core/solver/support` | 10 | 14, 1489 | 23 / 23 |
 | `core/solver/operators` | 23 | 7, 1484 | 104 / 27 |
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
-| `core/solver/formulation` | 2 | 2, 510 | 4 / 4 |
+| `core/solver/formulation` | 2 | 5, 1234 | 4 / 4 |
 | `opt-in/diagnostics` | 14 | 9, 2178 | 27 / 27 |
 | `apps/vacuum-wave` | 13 | 13, 2096 | 71 / 71 |
 | `apps/planar-interface` | 5 | 2, 405 | 705 / 8 |
@@ -274,7 +274,8 @@ width 0.5 with the vacuum solver in the staggered placement. Run the tests with
 
 `test-chdr-input` tests the common YAML input of the three programs: strict
 keys and types, partial overrides, the SI scale factors and the conversion of
-an SI duration to steps. `check_runs.py` runs `chdr-vacuum-wave`,
+an SI duration to steps. It also tests the entries of the run record that name
+the material law of the solver. `check_runs.py` runs `chdr-vacuum-wave`,
 `interface-movies` and `planar-interface` once in code units and once in SI
 units and compares every published number; without Python 3, CMake keeps
 the entry as an `unavailable` placeholder. Run both with
@@ -283,7 +284,8 @@ the entry as an `unavailable` placeholder. Run both with
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
 | `chdr.input.unit.serial` | `test_input.cpp` · `RunInput` (2 tests) | The reader requires `--input FILE` and refuses unknown keys, malformed step counts and schedules, invalid units, mixed selectors and broken YAML; the SI factors for 1 mm equal fixed CODATA 2022 values, and an SI duration converts to an exact number of steps. | refusal; closed-form SI factors | `unit` | 1.6 |
-| `chdr.input.runs.si` | `check_runs.py` (248) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. The solver section of each record holds the Standard stability bound of its mesh to `2e-12` and names the way in which the program chose its time step. | self-consistency (SI run against code-unit run); exact lattice value (bound) | `integration` | 11.9 |
+| `chdr.input.unit.serial` | `test_run_record.cpp` (109) · `RunRecord` (4 tests) | `describeRun()` for a slab that cuts 64 cells. With the treatment `Diagonal` and O1-VS the solver section holds both names of the treatment, the three cell counts (64 cut, and 0 or 60 in the unsmoothed outer layers of a periodic or an open box), the scalar and the transverse bound of `ChdrSolver::materialLaw()`, their scope and the reduced time-step bound. A `Homogeneous` solver records the treatment of its owner with its counts and no bound. A sheet inside one cell layer gives 64 flagged cells and no cut cell, and the record names `diagonal` as requested and `disabled` as in effect. Without a treatment the record has no cell count. | values of the solver | `unit` | — |
+| `chdr.input.runs.si` | `check_runs.py` (271) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. The solver section of each record holds the Standard stability bound of its mesh to `2e-12` and names the way in which the program chose its time step. For the two programs with O1-VS it names the treatment `disabled`, holds no cell count and both bounds equal to one; the record of `chdr-vacuum-wave` has none of these entries. | self-consistency (SI run against code-unit run); exact lattice value (bound) | `integration` | 11.9 |
 
 ## `core/solver`: the potential solver
 
@@ -523,14 +525,18 @@ Run the short entries with
 
 The executable `test-chdr-formulation` tests the O1-VS material formulation of
 `ChdrSolver`, the update for planar dielectric interfaces in the staggered
-reading. Each entry runs all tests of the suites `O1VS` and `ScalarStiffnessBound`,
-which have the two rows below. Run it with
+reading. Each entry runs all tests of the suites `O1VS`, `ScalarStiffnessBound`,
+`Smoothing`, `SmoothingResiduals` and `PlateStack`, which have the five rows
+below. Run it with
 `ctest --test-dir build -R '^chdr\.solver\.formulation\.' --output-on-failure`.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
 | `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (332) · `O1VS` (8 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. `ChdrSolver::o1vsOperator` gives \f$\chi\f$ and its reciprocal with the bits of the update's expressions for \f$\alpha = 1\f$ and \f$\alpha = 2\f$ and the views of the requested potential level and of the owner's face fields, and it refuses a solver without O1-VS and a potential level on another layout or with a halo of two cells. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
 | `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_scalar_bound.cpp` (178) · `ScalarStiffnessBound` (3 tests) | The cellwise bound \f$d\f$ of the scalar stiffness with the projected face permittivity. \f$\phi^TG^TMG\phi\le\kappa^2\sum_{\mathbf i}d_{\mathbf i}\phi_{\mathbf i}^2\f$ for random vectors on three maps with cut cells, and equality to `1e-13` for the harmonic face permittivity and \f$\phi=(-1)^{i+j+k}/\varepsilon\f$. The values of \f$d\f$ in every cell agree with their closed form to `1e-10` for a slab with both sides inside a cell. \f$d\f$ has the bits of \f$\varepsilon\f$ in every cell of a map without a cut cell and in the two outermost layers of an open grid. | closed form; inequality | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_smoothing.cpp` (318) · `Smoothing` (10 tests) | The selection of the treatment `Diagonal` through `ChDRSimulationManager`, on 16 × 8 × 8 rectangular cells with a slab. With the tag `Disabled`, and with `Diagonal` for a slab whose sides lie on cell faces, the owner, the face permittivities and the time step have the bits of a run without a tag. For a slab normal to each of the three axes with one side at 0.3 of a cell, the scalar bound of the solver agrees with its closed form to `1e-5` (the reconstruction samples at \f$1-10^{-6}\f$ of the distance from the cell center), `maxStableTimeStep()` is the vacuum bound divided by the square root of the bound, and the owner allocates what the owner of `Disabled` allocates. With the gauge parameter \f$\alpha=5/4\f$ the bound is the closed form divided by \f$\alpha\f$. A sheet inside one cell layer gives flagged cells, no cut cell and the bits of `Disabled`. Without a vacuum cell both bounds are one. A value of a bound that is NaN, infinite, zero or negative in one cell is refused on every rank. A solver whose inherited time step exceeds its bound refuses `markHistoryLoaded()`, `evaluateInitialFields()`, `step()` and `solve()` and accepts a step from `setSafetyFactor()`. In a box with Mur faces 60 of the 64 cut cells lie in the three outermost layers and stay unsmoothed, and a slab inside these layers gives the bits of `Disabled`. A permittivity below one that only the interface reconstruction meets is refused, also if all cells that it cuts lie in the unsmoothed outer layers. | closed form; regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_smoothing_residuals.cpp` (270) · `SmoothingResiduals` (4 tests) | O1-VS with `Diagonal` keeps the gauge residual and the Gauss residual at rounding. The start has a random vector potential, equal at both start levels, and the scalar potential that makes the gauge residual zero at the first two levels (deduction from [chew2014generalizedgauge, Eqs. (15)–(17)] in the file). A shifted slab and a ball of the permittivity 4 in a periodic box of 24 × 16 × 32 rectangular cells, 200 solves at 0.98 of `maxStableTimeStep()`: both residuals stay below the machine epsilon times 8 terms times 201, relative to the sum of the magnitudes of their terms, and the largest potential stays below \f$10^6\f$ times its start value. The upper side of the slab cuts the first cell layer of the second rank. The same slab at 0.98 of the vacuum bound exceeds this factor, which shows that the reduced bound is needed. A ball in a box of \f$32^3\f$ cells with Mur faces, 8 solves: both residuals stay at rounding in the cells that lie at least 10 layers inside every face. | exact discrete identity | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_plate_stack.cpp` (136) · `PlateStack` (1 test) | A standing wave in a periodic stack of plates of the permittivity 4, with the electric field parallel to the plates and both sides of the plate at 0.3 of a cell for every mesh. The exact wave follows from the dispersion relation of the stack [orfanidis2016ElectromagneticWavesAntennas, Eqs. (6.3.13), (6.3.14)]. From 32 to 64 cells the maximum error of \f$A_y\f$ after about two time units falls with the order 2 to within 0.1 for `Diagonal` and with an order below 1.5 for `Disabled`, and it is smaller for `Diagonal` on both meshes. The test shows nothing about a tilted interface, for which the order of this law is one. | analytic continuum solution | `formulation`, `unit`, `mpi` | — |
 
 ## `opt-in/diagnostics`: monitors, probe, energy and spectral flux
 

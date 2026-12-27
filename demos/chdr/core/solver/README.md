@@ -324,6 +324,32 @@ experiments that set a step at or above the bound on purpose.
 `timeStepSelection()` tells whether the present step is the inherited one, a
 safety factor or a step from the unchecked entry point, and the run record
 writes it beside the bound (`time_step_selection`, `time_step_bound`).
+
+With the smoothing treatment `Diagonal` (`core/material/Smoothing.h`) the face
+permittivity of O1-VS beside a cut cell is the projected one, and the vacuum
+bound is not sufficient for every map. `O1VSUpdate::maxStableTimeStep()`
+divides it by \f$\sqrt{\max(\beta,\beta_T)}\f$. \f$\beta\f$ is the larger of
+one and the largest ratio of the cellwise bound of the scalar stiffness
+(`ScalarStiffnessBound.h`) to the gauge coefficient \f$\chi\f$. \f$\beta_T\f$
+is the larger of one and the largest reciprocal face permittivity. Both are
+deductions from the eigenvalue condition of the leapfrog scheme
+[kreiss2002SecondOrderWave, section 2, text after Eq. (2.9), p. 1945] for a
+periodic box, written out at that function. They bound the nonzero
+eigenvalues only. The constructor evaluates both numbers once over all ranks
+and refuses a value that is not positive and finite. If the inherited time
+step is at or above the reduced bound, `step()`, `reconstructEB()` and
+`markHistoryLoaded()` refuse it until `setSafetyFactor()` selects a step.
+
+In a box with a Mur face the cut cells in the three outermost cell layers of
+an open axis are treated as uncut. All six cell faces of a cell in the two
+outermost layers then keep the harmonic face mean. The two numbers describe
+the interior only, and no stability proof covers the Mur rows.
+`ChdrSolver::materialLaw()` returns the requested and the effective
+treatment, the numbers of cut cells and both numbers, and the run record
+writes them (`smoothing_requested`, `smoothing`, `cut_cells`,
+`flagged_cells`, `margin_cells`, `scalar_bound`, `transverse_bound`,
+`bound_scope`).
+
 No filter is added. NonStandard's axial
 Nyquist endpoint is a repeated root; its recorded growth follows the
 discrete recurrence (deduction from Eq. (3.24)).

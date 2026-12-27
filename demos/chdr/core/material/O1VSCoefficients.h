@@ -53,18 +53,22 @@ namespace chdr::material {
         }
     };
 
-    /** @brief Permittivity at the positive cell face normal to axis d.
+    /** @brief Permittivity of the evolved material law at the positive cell face normal to axis d.
      * @details Entry \f$\mathbf i\f$ stores \f$\varepsilon_d\f$ at
      * \f$\mathbf i+\tfrac12\mathbf e_d\f$, the position of \f$A_d\f$ and \f$E_d\f$
-     * in staggered O1-VS. Their weight is the harmonic mean of the two adjacent
-     * cell values [eymard2000FiniteVolume, section 7.1, Example 7.1, p. 22].
-     * The first request for this axis is collective.
-     * The update and the measurements share the cached field, including its ghosts.
-     * @see HarmonicFace, MaterialOwner::derive
+     * in staggered O1-VS. Without an effective smoothing treatment their weight is the
+     * harmonic mean of the two adjacent cell values [eymard2000FiniteVolume, section 7.1,
+     * Example 7.1, p. 22], and the first request for an axis is collective. With an effective
+     * treatment it is the face field that the owner formed at construction. The owner decides
+     * this once for the whole map and not for each cell face.
+     * The update and the measurements share the returned field, including its ghosts.
+     * @see HarmonicFace, MaterialOwner::derive, MaterialOwner::diagonalFace
      */
     template <unsigned d>
     ScalarFieldConstView facePermittivity(const MaterialOwner& owner) {
-        return owner.derive(HarmonicFace<d>{});
+        return owner.effectiveTreatment() == SmoothingTreatment::Disabled
+                   ? owner.derive(HarmonicFace<d>{})
+                   : owner.diagonalFace(d);
     }
 
     /// Request the x, y and z face permittivities in order. Each cache miss is collective.
