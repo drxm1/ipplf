@@ -163,6 +163,17 @@ namespace chdr::solver::test {
                 checkFieldRanks(solver, raw, periodicY);
             }
     }
+    /// The cosine (part 0) or the sine (part 1) of \f$kx\f$ as \f$A_y\f$; other components are 0.
+    struct PlaneWavePart {
+        double k_m;
+        int part_m;
+        KOKKOS_INLINE_FUNCTION double operator()(double x, double, double, double,
+                                                 unsigned q) const {
+            return q == 2 ? (part_m == 0 ? Kokkos::cos(k_m * x) : Kokkos::sin(k_m * x)) : 0.;
+        }
+    };
+    static_assert(FieldComponentSampler<PlaneWavePart>);
+
     /** @brief Record the missing-ghost magnetic error on unit-amplitude normal TE snapshots.
      * @details Compare raw \f$B_z=D_x A_y\f$ with the exact lattice derivative of the
      * continued plane wave. Normalize by \f$k|A_y|\f$, where \f$k=2\pi/\mathrm{PPW}\f$.
@@ -191,13 +202,8 @@ namespace chdr::solver::test {
                 std::complex<double> measured{};
                 for (int part = 0; part < 2; ++part) {
                     solver.A_n = 0.;
-                    writeSamples(
-                        solver.A_n,
-                        KOKKOS_LAMBDA(double x, double, double, double, unsigned q) {
-                            return q == 2 ? (part == 0 ? Kokkos::cos(k * x) : Kokkos::sin(k * x))
-                                          : 0.;
-                        },
-                        {0., 0., 0., 0.}, solver.levelContract());
+                    writeSamples(solver.A_n, PlaneWavePart{k, part}, {0., 0., 0., 0.},
+                                 solver.levelContract());
                     solver.A_n.fillHalo();
                     solver.computeRawMagneticField(raw);
                     const auto host    = coreTest::copyToHost(raw);

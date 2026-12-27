@@ -20,6 +20,7 @@
 
 #include "OwnerOracles.h"
 #include "OwnerTestSupport.h"
+#include "tests/core/material/UniformMap.h"
 
 namespace chdr::material::test {
     /// Reproduce the specified occupied-ID fingerprint in an independent host scan.
@@ -107,11 +108,7 @@ namespace chdr::material::test {
     TEST(MaterialOwner, HomogeneousAndNonfiniteValues) {
         auto grid = makeGrid(0, false);
         for (double value : {0.5, 1.0, 2.13, std::numeric_limits<double>::quiet_NaN()}) {
-            const auto map = KOKKOS_LAMBDA(CellIndex, Position, bool& marked) {
-                marked = false;
-                return value;
-            };
-            const MaterialOwner owner(grid.getMesh(), grid.getFL(), map);
+            const MaterialOwner owner(grid.getMesh(), grid.getFL(), UniformMap{value});
             EXPECT_EQ(owner.statistics().allFinite_m, std::isfinite(value));
             if (std::isfinite(value))
                 EXPECT_EQ(owner.homogeneousValue(), value);

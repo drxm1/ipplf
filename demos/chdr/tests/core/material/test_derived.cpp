@@ -18,6 +18,7 @@
 #include "OwnerOracles.h"
 #include "OwnerTestSupport.h"
 #include "core/material/O1VSCoefficients.h"
+#include "tests/core/material/UniformMap.h"
 
 namespace chdr::material::test {
     /** @brief Compare a face field over its complete allocation with the independent oracle.
@@ -76,12 +77,8 @@ namespace chdr::material::test {
     /// Uniform 2.13 on an open grid split along x: derived() before derive() throws, a name
     /// collision throws, and every allocated cell of the x face field equals 2.13.
     TEST(MaterialDerived, CacheIdentityAndHomogeneousFaces) {
-        auto grid      = makeGrid(0, false);
-        const auto map = KOKKOS_LAMBDA(CellIndex, Position, bool& marked) {
-            marked = false;
-            return 2.13;
-        };
-        const MaterialOwner owner(grid.getMesh(), grid.getFL(), map);
+        auto grid = makeGrid(0, false);
+        const MaterialOwner owner(grid.getMesh(), grid.getFL(), UniformMap{2.13});
         EXPECT_THROW(owner.derived<InverseSquare>(), std::out_of_range);
         owner.derive(InverseSquare{});
         EXPECT_THROW(owner.derive(NameCollision{}), std::invalid_argument);

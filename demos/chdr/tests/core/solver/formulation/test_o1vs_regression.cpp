@@ -26,6 +26,7 @@
 
 #include "core/solver/BoxSetup.h"
 #include "opt-in/diagnostics/Monitors.h"
+#include "tests/core/material/UniformMap.h"
 #include "tests/core/solver/support/CoreTestSupport.h"
 #include "tests/core/solver/support/RandomFields.h"
 
@@ -34,9 +35,29 @@ namespace {
     using namespace chdr::solver;
     using namespace chdr::solver::test;
     using namespace chdr::diagnostics;
+    using material::test::UniformMap;
     using Solver             = ChdrSolver<StandardSolverPeriodic>;
     constexpr auto R2        = EBReconstructionConvention::R2;
     constexpr auto Staggered = SpatialDiscretization::Staggered;
+
+    /// Permittivity 9e153 in the marked cells with x index below 4, and 1e154 in the others.
+    struct LargeValueMap {
+        KOKKOS_INLINE_FUNCTION double operator()(material::CellIndex cell, material::Position,
+                                                 bool& marked) const {
+            marked = cell[0] < 4;
+            return marked ? 9e153 : 1e154;
+        }
+    };
+    static_assert(material::PermittivitySampler<LargeValueMap>);
+
+    /// Whether some owned cell of the solver layout holds a nonfinite coefficient: 1 or 0.
+    double anyNonfinite(const AJFourFieldsType& field, material::ScalarFieldConstView value) {
+        const double local = coreTest::localMaximum(
+            field, KOKKOS_LAMBDA(int i, int j, int k) {
+                return Kokkos::isfinite(value(i, j, k)) ? 0.0 : 1.0;
+            });
+        return coreTest::globalMaximum(field, local);
+    }
 
     /// Compare all owned component bits, or global max error divided by global reference max.
     template <class Field>
@@ -71,12 +92,7 @@ namespace {
                     MurSpeed murSpeed            = MurSpeed::matched()) {
         auto fields = makeBoxFieldContainer({8, 6, 10}, {8, 7.8, 8}, 0, periodic);
         initializeFieldStorage(fields);
-        material::MaterialOwner owner(
-            fields.getMesh(), fields.getFL(),
-            KOKKOS_LAMBDA(material::CellIndex, material::Position, bool& marked) {
-                marked = false;
-                return epsilon;
-            });
+        material::MaterialOwner owner(fields.getMesh(), fields.getFL(), UniformMap{epsilon});
         EMFieldsType e(fields.getMesh(), fields.getFL()), b(fields.getMesh(), fields.getFL());
         Solver candidate(fields.getJ(), fields.getE(), fields.getB(), R2, Staggered, owner,
                          {MaterialFormulation::O1VS, 1}, murSpeed);
@@ -178,12 +194,7 @@ namespace {
             IpplException);
         initializeFieldStorage(fields);
         for (double epsilon : {1.0, 2.13}) {
-            material::MaterialOwner owner(
-                fields.getMesh(), fields.getFL(),
-                KOKKOS_LAMBDA(material::CellIndex, material::Position, bool& marked) {
-                    marked = false;
-                    return epsilon;
-                });
+            material::MaterialOwner owner(fields.getMesh(), fields.getFL(), UniformMap{epsilon});
             Solver solver(fields.getJ(), fields.getE(), fields.getB(), R2, Staggered, owner,
                           {MaterialFormulation::O1VS, 2});
             Monitors monitor(solver.A_n);
@@ -195,19 +206,7 @@ namespace {
     TEST(O1VS, FiniteHarmonicFace) {
         auto fields = makeBoxFieldContainer({8, 6, 10}, {8, 6, 10});
         initializeFieldStorage(fields);
-        material::MaterialOwner owner(
-            fields.getMesh(), fields.getFL(),
-            KOKKOS_LAMBDA(material::CellIndex cell, material::Position, bool& marked) {
-                marked = cell[0] < 4;
-                return marked ? 9e153 : 1e154;
-            });
-        const auto face = owner.derive(material::HarmonicFace<0>{});
-        EXPECT_EQ(coreTest::globalMaximum(
-                      fields.getJ(), coreTest::localMaximum(
-                                         fields.getJ(),
-                                         KOKKOS_LAMBDA(int i, int j, int k) {
-                                             return Kokkos::isfinite(face(i, j, k)) ? 0.0 : 1.0;
-                                         })),
-                  0);
+        material::MaterialOwner owner(fields.getMesh(), fields.getFL(), LargeValueMap{});
+        EXPECT_EQ(anyNonfinite(fields.getJ(), owner.derive(material::HarmonicFace<0>{})), 0);
     }
 }  // namespace

@@ -121,6 +121,15 @@ namespace {
         EXPECT_GE(aligned, discrete * (1 - 1e-12));
     }
 
+    /// The largest magnitude of the weighted divergence \f$g\f$ of O1-VS over all ranks.
+    double largestWeightedDivergence(const AJFourFieldsType& field,
+                                     const material::MaterialOwner& owner) {
+        const solver::O1VSOperator op(field, owner, 1);
+        const double local = solver::coreTest::localMaximum(
+            field, KOKKOS_LAMBDA(int i, int j, int k) { return Kokkos::abs(op.g(i, j, k)); });
+        return solver::coreTest::globalMaximum(field, local);
+    }
+
     /// Both TM histories satisfy the weighted divergence constraint before boundary interaction:
     /// smoke-size half-space-tm case, maximum residual below 1e-13, aligned energy positive.
     TEST(Movies, TMInitialConstraint) {
@@ -128,12 +137,8 @@ namespace {
         simulation::ChDRSimulationManager<> run(
             input.box_m, material::TwoMaterialMap{input.region_m, input.epsilon_m, 1.0});
         run.load(apps::interfaceMovies::movieTMStart(input));
-        for (const auto* field : {&run.solver().A_n, &run.solver().A_nm1}) {
-            const solver::O1VSOperator op(*field, run.material(), 1);
-            const double residual = solver::coreTest::localMaximum(
-                *field, KOKKOS_LAMBDA(int i, int j, int k) { return Kokkos::abs(op.g(i, j, k)); });
-            EXPECT_LT(solver::coreTest::globalMaximum(*field, residual), 1e-13);
-        }
+        for (const auto* field : {&run.solver().A_n, &run.solver().A_nm1})
+            EXPECT_LT(largestWeightedDivergence(*field, run.material()), 1e-13);
         EXPECT_GT(diagnostics::alignedFieldEnergy(run.solver(), run.material()), 0);
     }
 

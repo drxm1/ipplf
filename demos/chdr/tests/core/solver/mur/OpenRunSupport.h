@@ -6,6 +6,7 @@
  * test_open_gauge_records.cpp and ReflectionRun.h.
  */
 #pragma once
+#include "tests/core/material/UniformMap.h"
 #include "tests/core/solver/support/CoreTestSupport.h"
 #include "tests/src/MaxwellSolvers/ShippedOrderSolver.h"
 
@@ -101,12 +102,8 @@ namespace chdr::solver::test {
         SpatialDiscretization spatial             = SpatialDiscretization::Collocated) {
         if (epsilon == 0)
             return std::make_unique<Solver>(source, electric, magnetic, reconstruction, spatial);
-        material::MaterialOwner owner(
-            source.get_mesh(), source.getLayout(),
-            KOKKOS_LAMBDA(ippl::Vector<int, 3>, ippl::Vector<double, 3>, bool& marked) {
-                marked = false;
-                return epsilon;
-            });
+        material::MaterialOwner owner(source.get_mesh(), source.getLayout(),
+                                      material::test::UniformMap{epsilon});
         return std::make_unique<Solver>(source, electric, magnetic, reconstruction, spatial, owner);
     }
 
