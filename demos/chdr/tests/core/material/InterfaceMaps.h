@@ -17,6 +17,8 @@ namespace chdr::material::test {
         TiltedSlab,   ///< Normal (1, 0.3, 0.1). It reaches all boundaries of the domain. A slot
                       ///< inside the second cell layer below the upper z boundary gives flagged
                       ///< cells there.
+        TiltedPlane,  ///< The half space below the plane x + 0.3 y + 0.1 z = 0.01, with the origin
+                      ///< in the middle of the domain.
         Ellipsoid     ///< It crosses the middle of the domain on every axis.
     };
 
@@ -36,6 +38,8 @@ namespace chdr::material::test {
                 inside = x * x / 0.16 + y * y / 1.44 + z * z / 6.25 < 1;
             else if (body_m == Body::TiltedSlab)
                 inside = Kokkos::abs(x + 0.3 * y + 0.1 * z) < 0.41 && Kokkos::abs(z - 3.25) > 0.1;
+            else if (body_m == Body::TiltedPlane)
+                inside = x + 0.3 * y + 0.1 * z < 0.01;
             else {
                 const Position upper(1.0, 4.5, 10.0), spacing(0.125, 0.25, 0.5);
                 const double cells = (p[axis_m] - upper[axis_m]) / spacing[axis_m] + 5;

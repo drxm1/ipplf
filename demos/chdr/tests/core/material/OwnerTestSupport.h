@@ -15,16 +15,18 @@
 namespace chdr::material::test {
     inline const CellIndex Cells(12, 14, 16);
 
-    /// Select one decomposition axis while exercising nonzero origins and unequal spacings.
+    /// Select one decomposition axis while exercising nonzero origins and unequal spacings. The
+    /// number of cells can differ from Cells only for tests that use no expected values.
     template <class Periodicity>
-    inline FELFieldContainer<double, 3> makeGrid(unsigned axis, Periodicity periodic) {
+    inline FELFieldContainer<double, 3> makeGrid(unsigned axis, Periodicity periodic,
+                                                 CellIndex cells = Cells) {
         Position h(0.125, 0.25, 0.5), lower(-0.5, 1.0, 2.0), upper;
         ippl::NDIndex<3> domain;
         std::array<bool, 3> decomposition{false, false, false};
         decomposition[axis] = true;
         for (unsigned d = 0; d < 3; ++d) {
-            domain[d] = ippl::Index(Cells[d]);
-            upper[d]  = lower[d] + h[d] * Cells[d];
+            domain[d] = ippl::Index(cells[d]);
+            upper[d]  = lower[d] + h[d] * cells[d];
         }
         return FELFieldContainer<double, 3>(h, lower, upper, decomposition, domain, lower,
                                             periodic);

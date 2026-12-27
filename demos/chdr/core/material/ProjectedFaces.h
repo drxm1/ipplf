@@ -2,6 +2,8 @@
  * @brief Face permittivities that are averaged over the cell face and along the normal link.
  */
 #pragma once
+#include <concepts>
+
 #include "core/material/InterfaceReconstruction.h"
 #include "core/material/O1VSCoefficients.h"
 
@@ -118,34 +120,50 @@ namespace chdr::material {
         return changed;
     }
 
+    /// Read access to the permittivity and the interface of every allocated cell.
+    struct CellMaterialReader {
+        ScalarFieldConstView epsilon_m;
+        Kokkos::View<const int***> index_m;
+        Kokkos::View<const reconstruction::CellInterface*> cells_m;
+
+        KOKKOS_INLINE_FUNCTION CellMaterial operator()(CellIndex c) const {
+            const int number = index_m(c[0], c[1], c[2]);
+            return {epsilon_m(c[0], c[1], c[2]), number < 0 ? nullptr : &cells_m(number)};
+        }
+    };
+
+    /// A device functor that gives the permittivity at a cell face from its axis, its lower and its
+    /// upper cell.
+    template <class T>
+    concept CutFaceRule = requires(const T& rule, unsigned axis, const CellMaterial& cell) {
+        { rule(axis, cell, cell) } -> std::convertible_to<double>;
+    };
+
     /** @brief Overwrite the harmonic permittivity at the owned cell faces beside a cut cell.
      * @details The functor visits owned cells. The upper neighbor of the last owned cell is a
      * ghost cell, whose interface the reconstruction supplies with the bits of its owner.
      */
-    struct ProjectedFaceWriter {
+    template <CutFaceRule Rule>
+    struct CutFaceWriter {
         ScalarField::view_type face_m;
-        ScalarFieldConstView epsilon_m;
-        Kokkos::View<const int***> index_m;
-        Kokkos::View<const reconstruction::CellInterface*> cells_m;
+        CellMaterialReader cell_m;
+        Rule rule_m;
         unsigned axis_m;
 
-        KOKKOS_INLINE_FUNCTION CellMaterial cell(CellIndex c) const {
-            const int number = index_m(c[0], c[1], c[2]);
-            return {epsilon_m(c[0], c[1], c[2]), number < 0 ? nullptr : &cells_m(number)};
-        }
         KOKKOS_INLINE_FUNCTION void operator()(int i, int j, int k) const {
             CellIndex next(i, j, k);
             ++next[axis_m];
-            const CellMaterial lower = cell(CellIndex(i, j, k)), upper = cell(next);
+            const CellMaterial lower = cell_m(CellIndex(i, j, k)), upper = cell_m(next);
             if (lower.interface_m || upper.interface_m)
-                face_m(i, j, k) = projectedPermittivity(axis_m, lower, upper);
+                face_m(i, j, k) = rule_m(axis_m, lower, upper);
         }
     };
 
-    /** @brief Permittivity at the positive cell faces normal to axis d, projected beside a cut
+    /** @brief Permittivity at the positive cell faces normal to axis d, from a rule beside a cut
      * cell and harmonic elsewhere.
      * @param owner Cell permittivity and harmonic rule.
      * @param cells Interfaces of the same mesh, after leaveOpenMarginUncut().
+     * @param rule Permittivity at a cell face with at least one cut cell beside it.
      * @details The field starts as the complete harmonic field, with its ghosts and with the
      * lower face of an open axis. So every cell face without a cut cell beside it has the bits of
      * HarmonicFace. No cut cell lies beside an open boundary, so only the ghosts of other
@@ -155,15 +173,33 @@ namespace chdr::material {
      * cells. The fence is needed for this: fillHalo() does nothing on one rank without a
      * periodic axis.
      */
-    template <unsigned d>
-    std::unique_ptr<ScalarField> projectedFaces(const MaterialOwner& owner,
-                                                const reconstruction::Reconstruction& cells) {
+    template <unsigned d, CutFaceRule Rule>
+    std::unique_ptr<ScalarField> cutFaces(const MaterialOwner& owner,
+                                          const reconstruction::Reconstruction& cells,
+                                          const Rule& rule) {
         auto field = owner.evaluate(HarmonicFace<d>{});
-        Kokkos::parallel_for("Project the face permittivity", field->getFieldRangePolicy(),
-                             ProjectedFaceWriter{field->getView(), owner.epsilon(), cells.index_m,
-                                                 cells.cells_m, d});
+        Kokkos::parallel_for(
+            "Permittivity at the faces of cut cells", field->getFieldRangePolicy(),
+            CutFaceWriter<Rule>{
+                field->getView(), {owner.epsilon(), cells.index_m, cells.cells_m}, rule, d});
         Kokkos::fence();
         field->fillHalo();
         return field;
+    }
+
+    /// projectedPermittivity() as a rule of cutFaces().
+    struct ProjectedFaceRule {
+        KOKKOS_INLINE_FUNCTION double operator()(unsigned axis, const CellMaterial& lower,
+                                                 const CellMaterial& upper) const {
+            return projectedPermittivity(axis, lower, upper);
+        }
+    };
+    static_assert(CutFaceRule<ProjectedFaceRule>);
+
+    /// The projected permittivity at the positive cell faces normal to axis d, by cutFaces().
+    template <unsigned d>
+    std::unique_ptr<ScalarField> projectedFaces(const MaterialOwner& owner,
+                                                const reconstruction::Reconstruction& cells) {
+        return cutFaces<d>(owner, cells, ProjectedFaceRule{});
     }
 }  // namespace chdr::material
