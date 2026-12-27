@@ -7,11 +7,14 @@ equal SI duration, with a length scale of 2 mm and a charge-density scale of 3e-
 Every SI number (record factors, VTK origin, spacing and time labels, E_raw, B_raw, CSV
 columns, plane spectra) must equal the code-unit number times its factor within a relative
 tolerance of 2e-12. File names, step lists, extents and record fields must be equal, and the
-time step of the run record must equal the VTK dt exactly. CTest entry: chdr.input.runs.si,
-which exists only when CMake finds Python 3.
+time step of the run record must equal the VTK dt exactly. The solver section of each record
+must hold the stability bound of its mesh and the way in which the time step was chosen.
+CTest entry: chdr.input.runs.si, which exists only when CMake finds Python 3.
 
 Scale substitutions: fitzpatrick2014ClassicalElectromagnetism, Eqs. (1.1), (1.3),
 (1.11)-(1.16), (4.70), (6.85); constants: mohr2025Codata2022, Table XXXIII.
+Stability bound of the Standard stencil: fallahi2020mithra20fullwavesimulation, Eq. (3.20),
+with c = 1.
 The expectations below are independent of the C++ conversion helpers.
 """
 import csv
@@ -166,6 +169,18 @@ def check_records(record, si_record, steps):
         close(si_record['output_factors'][key], factor, key)
 
 
+def check_time_step(record, selection):
+    """Compare the recorded bound with Eq. (3.20) and the recorded selection with the program's.
+
+    The O1-VS update of interface-movies and planar-interface has the bound of the vacuum
+    update for a gauge parameter of one (O1VSUpdate::maxStableTimeStep).
+    """
+    solver, spacing = record['effective']['solver'], record['effective']['box']['spacing']
+    assert solver['stencil'] == 'Standard' and solver['time_step_selection'] == selection
+    close(solver['time_step_bound'], sum(h ** -2 for h in spacing) ** -0.5, 'time-step bound')
+    close(solver['time_step'], solver['safety_factor'] * solver['time_step_bound'], 'time step')
+
+
 def check_csv_units(stdout, si_stdout, record, si_record):
     assert not stdout.startswith('#') and si_stdout.startswith('# ')
     csv_dt = float(next(csv.DictReader(stdout.splitlines()))['dt'])
@@ -186,6 +201,7 @@ def check_case(binary, directory, movie):
     physical, si_record, si_stdout = run(binary, directory / 'si', movie,
                                         4 * record['effective']['solver']['time_step'] * TIME)
     check_records(record, si_record, 4)
+    check_time_step(record, 'safety_factor' if movie else 'explicit')
     assert record['effective']['observations']['fields']['every'] == 3
     assert record['effective']['observations']['diagnostics']['every'] == (2 if movie else 1)
     assert record['effective']['observations']['diagnostics']['include_final'] == 1
@@ -209,6 +225,7 @@ def check_plane(binary, directory):
         for key in ('r_real', 'r_imag', 't_real', 't_imag'):
             close(right[key], left[key], key)
     check_records(record, si_record, record['effective']['requested_steps'])
+    check_time_step(record, 'safety_factor')
     for item, system in ((record, 'normalized'), (si_record, 'si')):
         assert item['input']['case'] == 'plane'
         spectra = item['effective']['output']['spectra']

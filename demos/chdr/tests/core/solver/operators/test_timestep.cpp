@@ -12,7 +12,13 @@
  * Standard, \f$h_z\f$ for NonStandard.
  * - TimeStep: the safety factors 0.2, 0.9 and 0.98 give \f$\Delta t=S\,\Delta t_{\max}\f$ to
  *   \f$10^{-15}\f$ relative. The factors 0, -1, 1.02 and NaN throw; Standard also refuses
- *   1.0. A step change after a solve or after a history load throws. At
+ *   1.0. admitsTimeStep() accepts the next double below the bound and refuses the next one
+ *   above it, zero, a negative step, infinity and NaN. It accepts the bound for NonStandard
+ *   only. A new solver has the selection BaseDefault and keeps the step of its base through
+ *   initialize(). timeStepSelection() is SafetyFactor after setSafetyFactor() and Explicit
+ *   after setTimeStepUnchecked(). initialize() keeps a chosen step with its selection, and a
+ *   refused setter changes neither.
+ *   A step change after a solve or after a history load throws. At
  *   \f$1.02\,\Delta t_{\max}\f$, the maximum of \f$\lvert\phi\rvert\f$ over solves 2 to 60
  *   must be at least \f$10^3\f$ times its value after solve 1.
  * - TimeStepLong: at \f$0.98\,\Delta t_{\max}\f$, the maximum of \f$\lvert\phi\rvert\f$ over
@@ -20,6 +26,7 @@
  * - MediumTimeStep and MediumTimeStepLong: the same factor, growth and envelope rules for
  *   \f$\varepsilon=2.13\f$ and 4 on the two Standard meshes, with R2 and the Homogeneous
  *   update, against the medium bound of mediumMaxStableTimeStep in MediumOracles.h.
+ *   admitsTimeStep() applies its endpoint rule at the bound of the Homogeneous update.
  *
  * The vacuum runs also require the final identities at \f$10^{-12}\f$ after the last solve.
  * The bounds are exact lattice values; the refusals and the envelope rules are
@@ -27,9 +34,11 @@
  * chdr.solver.long.timestep.{StandardBounded,AnisotropicBounded,NonStandardBounded},
  * chdr.solver.medium.TimeStep and chdr.solver.medium.long.TimeStep.
  */
+#include <cmath>
 #include <gtest/gtest.h>
 #include <iostream>
 #include <limits>
+#include <type_traits>
 
 #include "core/base/SpatialDimension.h"
 #include "core/solver/BoxSetup.h"
@@ -88,9 +97,43 @@ namespace {
         solver.setSafetyFactor(0.98);
         solver.initialize();
         EXPECT_EQ(solver.getDt(), 0.98 * bound);
+        EXPECT_EQ(solver.timeStepSelection(), TimeStepSelection::SafetyFactor);
         solver.solve();
         EXPECT_THROW(solver.setSafetyFactor(0.9), IpplException);
         EXPECT_THROW(solver.setTimeStepUnchecked(bound), IpplException);
+    }
+
+    /// @brief The solver admits the steps below its bound, the bound itself for NonStandard
+    /// only, and no step that is zero, negative or not finite.
+    template <class PotentialSolverBase>
+    void checkAdmittedSteps(const ChdrSolver<PotentialSolverBase>& solver) {
+        const double bound = solver.maxStableTimeStep();
+        EXPECT_TRUE(solver.admitsTimeStep(std::nextafter(bound, 0.0)));
+        EXPECT_EQ(solver.admitsTimeStep(bound),
+                  (std::is_same_v<PotentialSolverBase, NonStandardSolverPeriodic>));
+        EXPECT_FALSE(solver.admitsTimeStep(std::nextafter(bound, 2 * bound)));
+        for (double invalid : {0.0, -bound, std::numeric_limits<double>::infinity(),
+                               std::numeric_limits<double>::quiet_NaN()})
+            EXPECT_FALSE(solver.admitsTimeStep(invalid));
+    }
+
+    /// @brief A new solver keeps the step of its base through initialize(). Afterwards the
+    /// selection names the last setter, initialize() keeps a chosen step with its selection,
+    /// and a refused setter changes neither. The solver must be new.
+    template <class PotentialSolverBase>
+    void checkSelection(ChdrSolver<PotentialSolverBase>& solver) {
+        const double inherited = solver.getDt();
+        solver.initialize();
+        EXPECT_EQ(solver.getDt(), inherited);
+        EXPECT_EQ(solver.timeStepSelection(), TimeStepSelection::BaseDefault);
+        solver.setSafetyFactor(0.9);
+        EXPECT_EQ(solver.timeStepSelection(), TimeStepSelection::SafetyFactor);
+        const double chosen = 0.5 * solver.getDt();
+        solver.setTimeStepUnchecked(chosen);
+        EXPECT_THROW(solver.setSafetyFactor(2.0), IpplException);
+        solver.initialize();
+        EXPECT_EQ(solver.timeStepSelection(), TimeStepSelection::Explicit);
+        EXPECT_EQ(solver.getDt(), chosen);
     }
 
     /// @brief Keep field ownership in this scope while the solver holds mesh/layout references.
@@ -105,6 +148,8 @@ namespace {
             std::is_same_v<PotentialSolverBase, StandardSolverPeriodic>
                 ? 1 / std::sqrt(1 / (h[0] * h[0]) + 1 / (h[1] * h[1]) + 1 / (h[2] * h[2]))
                 : h[2];
+        checkSelection(solver);
+        checkAdmittedSteps(solver);
         checkAllowedFactors(solver, bound);
         checkRejectedFactors(solver, bound);
         checkResetAndLock(solver, bound);
@@ -235,8 +280,10 @@ namespace {
         expectEnvelope(envelope, bounded);
     }
 
-    /// On the three meshes, the accepted factors match the host bound to \f$10^{-15}\f$, the
-    /// invalid factors and steps throw, and after a solve every step change throws.
+    /// On the three meshes, the selection of the step is named, admitsTimeStep() follows the
+    /// endpoint rule of the stencil, the accepted factors match the host bound to
+    /// \f$10^{-15}\f$, the invalid factors and steps throw, and after a solve every step change
+    /// throws.
     TEST(TimeStep, ValidatesRangesAndInitialization) {
         checkSetters<StandardSolverPeriodic>({16, 16, 16}, {1, 1, 1});
         checkSetters<StandardSolverPeriodic>({20, 24, 16}, {1, 0.96, 1});
@@ -301,6 +348,7 @@ namespace {
             SpatialDiscretization::Collocated, eps);
         auto& solver       = *handle;
         const double bound = mediumMaxStableTimeStep(eps, fields.getHr());
+        checkAdmittedSteps(solver);
         checkAllowedFactors(solver, bound);
         checkRejectedFactors(solver, bound);
         if (bounded)

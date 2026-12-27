@@ -315,7 +315,15 @@ safety factor S sets \f$\Delta t=S\Delta t_{\max}\f$, with
 [Fallahi, Eqs. (3.19), (3.20), (3.24)][fallahi]. Standard accepts
 \f$0<S<1\f$; NonStandard accepts \f$0<S\le1\f$. Setters refuse changes after
 histories have been loaded or reconstructed; initialize before changing their
-time spacing. The unchecked entry point is for tests and records only.
+time spacing. `admitsTimeStep()` states the same interval for a step that is
+given as a time: \f$0<\Delta t<\Delta t_{\max}\f$ of the selected update for
+Standard and \f$0<\Delta t\le\Delta t_{\max}\f$ for NonStandard. A caller with
+such a step checks it first, as `ChDRSimulationManager` does for its explicit
+step. Apart from that, the unchecked entry point is for tests, records and
+experiments that set a step at or above the bound on purpose.
+`timeStepSelection()` tells whether the present step is the inherited one, a
+safety factor or a step from the unchecked entry point, and the run record
+writes it beside the bound (`time_step_selection`, `time_step_bound`).
 No filter is added. NonStandard's axial
 Nyquist endpoint is a repeated root; its recorded growth follows the
 discrete recurrence (deduction from Eq. (3.24)).

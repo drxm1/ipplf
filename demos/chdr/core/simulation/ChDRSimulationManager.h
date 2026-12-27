@@ -3,7 +3,6 @@
  */
 #pragma once
 
-#include <cmath>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -148,19 +147,17 @@ namespace chdr::simulation {
         /** @brief Select an explicit reference step or the configured stability fraction.
          * @details The explicit path uses the same interval as ChdrSolver::setSafetyFactor,
          * but avoids a divide/multiply round trip when preserving an existing exact step.
-         * The bound and Standard/NonStandard endpoint policy belong to ChdrSolver; no new
-         * stability formula is introduced here. Selection precedes history initialization.
+         * The bound and the Standard/NonStandard endpoint policy belong to ChdrSolver:
+         * ChdrSolver::admitsTimeStep() decides. Selection precedes history initialization.
          */
         void configureTimeStep(const ChdrSolverSettings& settings) {
             if (!settings.timeStep_m) {
                 solver_m->setSafetyFactor(settings.safetyFactor_m);
                 return;
             }
-            const double step = *settings.timeStep_m, bound = solver_m->maxStableTimeStep();
-            if (!std::isfinite(step) || step <= 0 || step > bound
-                || (Solver::stencil() == solver::Stencil::Standard && step == bound))
+            if (!solver_m->admitsTimeStep(*settings.timeStep_m))
                 throw std::invalid_argument("Explicit time step is outside the solver's interval");
-            solver_m->setTimeStepUnchecked(step);
+            solver_m->setTimeStepUnchecked(*settings.timeStep_m);
         }
 
         /** @brief Optionally place an explicit boundary between two MPI ranks before allocation.

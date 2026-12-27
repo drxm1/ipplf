@@ -174,9 +174,9 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `core/material` | 6 | 5, 472 | 10 / 10 |
 | `core/simulation` | 2 | 1, 218 | 3 / 3 |
 | `core/source` | 2 | 1, 151 | 3 / 3 |
-| `core/input` | 2 | 2, 381 | 14 / 14 |
+| `core/input` | 2 | 2, 438 | 14 / 14 |
 | `core/solver/support` | 10 | 14, 1489 | 23 / 23 |
-| `core/solver/operators` | 23 | 7, 1410 | 104 / 27 |
+| `core/solver/operators` | 23 | 7, 1484 | 104 / 27 |
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
 | `core/solver/formulation` | 2 | 1, 331 | 4 / 4 |
@@ -281,7 +281,7 @@ the entry as an `unavailable` placeholder. Run both with
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
 | `chdr.input.unit.serial` | `test_input.cpp` · `RunInput` (2 tests) | The reader requires `--input FILE` and refuses unknown keys, malformed step counts and schedules, invalid units, mixed selectors and broken YAML; the SI factors for 1 mm equal fixed CODATA 2022 values, and an SI duration converts to an exact number of steps. | refusal; closed-form SI factors | `unit` | 1.6 |
-| `chdr.input.runs.si` | `check_runs.py` (231) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. | self-consistency (SI run against code-unit run) | `integration` | 11.9 |
+| `chdr.input.runs.si` | `check_runs.py` (248) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. The solver section of each record holds the Standard stability bound of its mesh to `2e-12` and names the way in which the program chose its time step. | self-consistency (SI run against code-unit run); exact lattice value (bound) | `integration` | 11.9 |
 
 ## `core/solver`: the potential solver
 
@@ -328,11 +328,11 @@ runs the bounded-history cases and the stability-endpoint records. The name
 | `chdr.solver.staggered.{serial,mpi2}` | `operators/test_staggered.cpp` (378) · `ChdrStaggered` (7 tests) | In the staggered reading with R2, the two-pass Laplacian equals the 7-point Laplacian on rough data, the discrete identities and the continuity monitor hold to `1e-12`, discrete gauge waves give E and B at most `1e-12` of the gradient scale, and R1, R2Prime and NonStandard are refused. | exact lattice value; self-consistency (identities, refusal) | `unit`, `mpi` | 2.4 / 2.1 |
 | `chdr.solver.setup.{serial,mpi2}` | `operators/test_setup.cpp` (105) · `BoxSetup` (2 tests) | After `preparePotentialHalo`, every allocated cell of the four-potential (faces, edges, corners) equals the periodic copy of its integer identifier, for each split axis; invalid geometries throw. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.solver.operators.{serial,mpi2}` | `operators/test_operators.cpp` (122) · `Operators` | The Standard and NonStandard `laplacian` and the `centeredDifference` of one mode on unequal spacings equal an independently coded Fourier symbol to `1e-12`. | exact lattice value | `unit`, `mpi` | 1.6 / 1.6 |
-| `chdr.solver.timestep.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `TimeStep` (3 tests) | Safety factors 0.2, 0.9 and 0.98 give \f$\Delta t=S\,\Delta t_{\max}\f$ to `1e-15`, invalid factors and step changes after a solve throw, and at \f$1.02\,\Delta t_{\max}\f$ random histories grow at least 1000-fold within 60 solves. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.8 / 1.7 |
-| `chdr.solver.long.timestep.{StandardBounded,AnisotropicBounded,NonStandardBounded}.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `TimeStepLong` (one test each) | At \f$0.98\,\Delta t_{\max}\f$, over 10000 solves, the maximum of random histories in the last 1000 post-solve samples is at most twice the maximum in the first 1000. | self-consistency (envelope bound) | `long`, `mpi` | 4.2 / 3.8, 6.6 / 5.1, 15.0 / 9.9 |
+| `chdr.solver.timestep.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `TimeStep` (3 tests) | Safety factors 0.2, 0.9 and 0.98 give \f$\Delta t=S\,\Delta t_{\max}\f$ to `1e-15`, invalid factors and step changes after a solve throw, `admitsTimeStep()` accepts the next double below the bound and the bound itself for NonStandard only, a new solver keeps the step of its base through `initialize()`, `timeStepSelection()` names the last setter, `initialize()` keeps a chosen step with its selection, and at \f$1.02\,\Delta t_{\max}\f$ random histories grow at least 1000-fold within 60 solves. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.solver.long.timestep.{StandardBounded,AnisotropicBounded,NonStandardBounded}.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `TimeStepLong` (one test each) | At \f$0.98\,\Delta t_{\max}\f$, over 10000 solves, the maximum of random histories in the last 1000 post-solve samples is at most twice the maximum in the first 1000. | self-consistency (envelope bound) | `long`, `mpi` | 4.2 / 3.8, 6.6 / 5.1, 15.0 / 9.9 |
 | `chdr.solver.record.endpoint.{serial,mpi2}` | `operators/test_endpoint_records.cpp` (191) · `TimeStepRecords` (4 tests) | At the stability bound \f$S=1\f$, prints the amplitude of the highest periodic scalar mode for 256 steps beside the host recurrence; it asserts only finite values and the final identities. | regression record (prints only) | `unit`, `mpi` | 2.4 / 2.1 |
-| `chdr.solver.medium.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `MediumTimeStep` | The step setter gives \f$S\sqrt{\varepsilon/\sum_d h_d^{-2}}\f$ to `1e-15` and refuses invalid factors; above the bound random histories grow at least 1000-fold. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.7 / 1.7 |
-| `chdr.solver.medium.long.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `MediumTimeStepLong` | At safety 0.98 over 10000 steps, the late maximum of random histories is at most twice the early maximum. | self-consistency (envelope bound) | `long`, `mpi` | 18.0 / 14.2 |
+| `chdr.solver.medium.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `MediumTimeStep` | The step setter gives \f$S\sqrt{\varepsilon/\sum_d h_d^{-2}}\f$ to `1e-15` and refuses invalid factors; `admitsTimeStep()` applies its endpoint rule at the bound of the Homogeneous update; above the bound random histories grow at least 1000-fold. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.7 / 1.7 |
+| `chdr.solver.medium.long.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `MediumTimeStepLong` | At safety 0.98 over 10000 steps, the late maximum of random histories is at most twice the early maximum. | self-consistency (envelope bound) | `long`, `mpi` | 18.0 / 14.2 |
 
 ### `accuracy/`: waves, refinement and reconstruction
 
@@ -680,6 +680,7 @@ section or equation they use.
   Full-Wave Simulation Tool for Free Electron Lasers*,
   [arXiv:2009.13645](https://arxiv.org/abs/2009.13645). Cited in
   `src/MaxwellSolvers/OuterLayerOracles.h`, `apps/planar-interface/InterfaceOracles.h`,
+  `core/input/check_runs.py`,
   `opt-in/diagnostics/test_probe_full.cpp`, `test_spectral_flux.cpp`, seven files of `apps/vacuum-wave` and
   twenty files of `core/solver`.
 - `fitzpatrick2014ClassicalElectromagnetism`: R. Fitzpatrick (2014), *Classical

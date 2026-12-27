@@ -135,7 +135,7 @@ output finalization. Its main entries are:
 | Entry | Content |
 |---|---|
 | `input` | Supplied common options, explicit unit selection and parameter overrides. |
-| `effective` | Actual box, solver time step, reconstruction, formulation, completed advances and resolved observation schedules; numerical values are labelled normalized. |
+| `effective` | Actual box, solver time step with its stability bound and the way in which it was chosen (`safety_factor` is the ratio of step and bound for every choice), reconstruction, formulation, completed advances and resolved observation schedules; numerical values are labelled normalized. |
 | `output_factors` | Standard conversion factors; output descriptions identify which are used. |
 | `build` | Source revision/dirty state at build time, compiler, build type and Kokkos backend. |
 | `execution` | MPI rank count, actual owned index ranges, rank-zero host and selected thread settings. |

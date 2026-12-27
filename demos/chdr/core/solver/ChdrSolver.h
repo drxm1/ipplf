@@ -116,6 +116,36 @@ namespace chdr::solver {
         bool local_m;
     };
 
+    /** @brief The way in which the time step of a ChdrSolver was chosen.
+     * @details BaseDefault is the step that initialize() of IPPL's StandardFDTDSolver or
+     * NonStandardFDTDSolver sets from the mesh spacings alone. No stability bound of a material
+     * update entered it. SafetyFactor is a fraction of ChdrSolver::maxStableTimeStep(), set by
+     * ChdrSolver::setSafetyFactor(). Explicit is every step from
+     * ChdrSolver::setTimeStepUnchecked(). Such a step can lie in the interval of
+     * ChdrSolver::admitsTimeStep(), as the explicit step of ChDRSimulationManager does, or
+     * deliberately at or above the bound, as in the tests and experiments of the stability
+     * bound. The run record writes the step, the bound and the stencil, so a reader can tell
+     * which of the two holds.
+     */
+    enum class TimeStepSelection {
+        BaseDefault,
+        SafetyFactor,
+        Explicit
+    };
+
+    /// Stable host label of a time-step selection, written in run records.
+    inline const char* timeStepSelectionName(TimeStepSelection selection) {
+        switch (selection) {
+            case TimeStepSelection::BaseDefault:
+                return "base_default";
+            case TimeStepSelection::SafetyFactor:
+                return "safety_factor";
+            case TimeStepSelection::Explicit:
+                return "explicit";
+        }
+        return "unknown";
+    }
+
     /// Configured Standard base; retain the alias name for existing ChdrSolver callers.
     using StandardSolverPeriodic =
         ippl::StandardFDTDSolver<EMFieldsType, AJFourFieldsType, ippl::configured>;
@@ -281,9 +311,10 @@ namespace chdr::solver {
             reconstructEB();    // generalization of evaluate_EB()
         }
 
-        /** @brief Reset base storage and solve count while retaining an explicit step override.
+        /** @brief Reset base storage and solve count while retaining a chosen time step.
          * @details Call before loading histories: the base initializer zeros its slots.
-         * A previously set explicit timestep survives reinitialization so the loaded time labels
+         * A time step from setSafetyFactor() or setTimeStepUnchecked() survives
+         * reinitialization together with its TimeStepSelection, so the loaded time labels
          * continue to use the step selected through this ChdrSolver.
          * E/B are not reconstructed here; call evaluateInitialFields after loading
          * both potential histories before reading either output array.
@@ -293,7 +324,7 @@ namespace chdr::solver {
             PotentialSolverBase::initialize();
 
             // We allow different dt for studying their effect
-            if (hasStepOverride_m) {
+            if (timeStepSelection_m != TimeStepSelection::BaseDefault) {
                 this->dt = overriddenDt_m;
             }
             // We also keep track of the number of completed steps
@@ -500,6 +531,23 @@ namespace chdr::solver {
         }
         /// @return Current physical time step divided by the selected update's stability bound.
         double safetyFactor() const { return this->getDt() / maxStableTimeStep(); }
+        /// @return How the current time step was chosen. initialize() keeps the selection.
+        TimeStepSelection timeStepSelection() const { return timeStepSelection_m; }
+
+        /** @brief Tell whether a time step lies in the interval that the selected update admits.
+         * @param step Candidate time step.
+         * @return True for a finite positive step below a finite maxStableTimeStep(). The bound
+         * itself is admitted for NonStandard only, as in setSafetyFactor().
+         * @details This is the one statement of the endpoint rule for a step that is given as
+         * a time and not as a safety factor. No stability formula is evaluated here. The bound
+         * belongs to the selected update. A bound that is not finite admits no step, as in
+         * setSafetyFactor(), whose product is then not finite.
+         */
+        bool admitsTimeStep(double step) const {
+            const double bound = maxStableTimeStep();
+            return std::isfinite(step) && step > 0 && std::isfinite(bound)
+                   && (step < bound || (stencil() == Stencil::NonStandard && step == bound));
+        }
 
         /** @brief Select an effective CFL factor before the first solve.
          * @param safety Positive fraction of maxStableTimeStep within the stated range.
@@ -507,36 +555,49 @@ namespace chdr::solver {
          * \f$0<S\leq1\f$. The equality exception is audited as a double-root record.
          * Sources: Operators.h; gedney2011IntroductionFdtd, section 3.5, Eq. (3.63).
          * The factor multiplies the effective bound, not the base constructor's default
-         * step. Loading or reconstructing histories freezes the step until initialize().
+         * step. The product must also pass admitsTimeStep(), so the step that is set always
+         * lies in the admitted interval. Loading or reconstructing histories freezes the step
+         * until initialize().
          */
         void setSafetyFactor(double safety) {
+            const double step = safety * maxStableTimeStep();
             if (!std::isfinite(safety) || safety <= 0 || safety > 1
-                || (stencil() == Stencil::Standard && safety == 1))
+                || (stencil() == Stencil::Standard && safety == 1) || !admitsTimeStep(step))
                 throw IpplException("ChdrSolver::setSafetyFactor",
                                     "Safety factor outside allowed range");
-            setTimeStepUnchecked(safety * maxStableTimeStep());
+            selectTimeStep(step, TimeStepSelection::SafetyFactor);
         }
         /** @brief Set a deliberate test/record step without imposing the stability interval.
          * @param step Finite positive time spacing, before loading, reconstruction or solving.
          * @details TimeStep.GrowsAboveBound uses an unstable step to check that the growth
          * assertion is sensitive. Finite positive steps are required, and the timestep lock still
          * applies. This also supports exact-period records; ordinary runs use setSafetyFactor.
+         * timeStepSelection() is TimeStepSelection::Explicit afterwards.
          *
-         * THIS IS MOSTLY USED FOR TESTS, AND SHOULD USUALLY NOT BE USED IN PRODUCTION OTHER THAN IN
-         * "setSafetyFactor()".
+         * THIS IS MOSTLY USED FOR TESTS, AND SHOULD USUALLY NOT BE USED IN PRODUCTION OTHER THAN
+         * FOR A STEP THAT admitsTimeStep() HAS ACCEPTED, AS IN ChDRSimulationManager.
          */
         void setTimeStepUnchecked(double step) {
-            if (!std::isfinite(step) || step <= 0.0)
-                throw IpplException("ChdrSolver::setTimeStepUnchecked",
-                                    "Step must be finite and positive");
-            if (completed_m != 0 || timeStepLocked_m)
-                throw IpplException("ChdrSolver::setTimeStepUnchecked",
-                                    "Initialize before changing loaded histories' time step");
-            this->dt = overriddenDt_m = step;
-            hasStepOverride_m         = true;
+            selectTimeStep(step, TimeStepSelection::Explicit);
         }
 
     private:
+        /** @brief Set the time step together with the way in which it was chosen.
+         * @details setSafetyFactor() and setTimeStepUnchecked() both end here, so the step and
+         * its selection cannot differ. The stability interval is not examined here.
+         * @throws IpplException If the step is not finite and positive, or if histories were
+         * loaded, reconstructed or solved since the last initialize().
+         */
+        void selectTimeStep(double step, TimeStepSelection selection) {
+            if (!std::isfinite(step) || step <= 0.0)
+                throw IpplException("ChdrSolver", "Step must be finite and positive");
+            if (completed_m != 0 || timeStepLocked_m)
+                throw IpplException("ChdrSolver",
+                                    "Initialize before changing loaded histories' time step");
+            this->dt = overriddenDt_m = step;
+            timeStepSelection_m       = selection;
+        }
+
         /** @brief Construct the base with validated face kinds and converted Mur speeds.
          * description stores the speeds used with the potential-update timestep,
          * not the unconverted speeds supplied through MurSpeed::physical().
@@ -715,10 +776,10 @@ namespace chdr::solver {
         /// Cached material metadata for queries; the formulation owns its numerical data.
         double homogeneousPermittivity_m = 1.0;
         FormulationParameters formulationParameters_m;
-        long long completed_m                = 0;
-        double overriddenDt_m                = 0;
-        bool hasStepOverride_m               = false;
-        bool timeStepLocked_m                = false;
-        unsigned long long historyRevision_m = 0;
+        long long completed_m                 = 0;
+        double overriddenDt_m                 = 0;
+        TimeStepSelection timeStepSelection_m = TimeStepSelection::BaseDefault;
+        bool timeStepLocked_m                 = false;
+        unsigned long long historyRevision_m  = 0;
     };
 }  // namespace chdr::solver

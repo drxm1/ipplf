@@ -32,8 +32,10 @@ namespace chdr::output {
         /// Copy solver-selected settings rather than constructor defaults into the record.
         template <class Solver>
         void solverRecord(conduit_cpp::Node node, const Solver& state) {
-            node["time_step"]     = state.getDt();
-            node["safety_factor"] = state.safetyFactor();
+            node["time_step"]           = state.getDt();
+            node["safety_factor"]       = state.safetyFactor();
+            node["time_step_bound"]     = state.maxStableTimeStep();
+            node["time_step_selection"] = solver::timeStepSelectionName(state.timeStepSelection());
             node["stencil"] =
                 Solver::stencil() == solver::Stencil::Standard ? "Standard" : "NonStandard";
             node["formulation"]    = state.formulationName();
