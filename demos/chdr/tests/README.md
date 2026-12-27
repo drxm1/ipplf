@@ -27,8 +27,8 @@ mesh entries `chdr.mesh.mpi2` and `chdr.mesh.brick.mpi2` use two threads per
 rank and declare four processors).
 CTest counts the declared processors of each entry against `--parallel`.
 
-The full configuration with MPI registers 221 enabled entries outside `experiments/`.
-The fast selection includes 172 of them.
+The full configuration with MPI registers 223 enabled entries outside `experiments/`.
+The fast selection includes 174 of them.
 All 215 entries registered on 2026-11-03 passed in that day's full run, with
 `--parallel 16`, in 703.94 s of wall time on a 16-core AMD Ryzen 9 9950X3D
 (RelWithDebInfo, GCC 15.3, Open MPI 5.0.10, Kokkos 5.2.2). The timing columns
@@ -171,7 +171,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 |---|---|---|---|
 | `src/FieldLayout` | 2 | 1, 215 | 3 / 3 |
 | `src/MaxwellSolvers` | 12 | 14, 1934 | 33 / 33 |
-| `core/material` | 6 | 5, 472 | 10 / 10 |
+| `core/material` | 8 | 7, 625 | 10 / 10 |
 | `core/simulation` | 2 | 1, 218 | 3 / 3 |
 | `core/source` | 2 | 1, 151 | 3 / 3 |
 | `core/input` | 2 | 2, 438 | 14 / 14 |
@@ -230,7 +230,7 @@ suites in more detail. Run the tests with
 | `chdr.src.InteriorBounds.{serial,mpi2}` | `InteriorBounds.cpp` (186) · `InteriorBounds` (5 tests, 2 compile-time checks) | One step of either stencil without the boundary update writes \f$\Delta t^2\f$ into exactly the interior cells of the oracle mask for all 8 axis patterns; the solver constructors refuse invalid descriptions before any communication. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.src.MurDispatch.{serial,mpi2}` | `MurDispatch.cpp` (252) · `MurDispatch` (3 tests) | Checks each owned component against the selected Mur primitive with distinct histories, including unequal speeds on opposite faces. With a different speed in each cell from `setMurCellSpeeds()`, each face, edge and corner row must use the speed of the cell that it writes. Direct calls also check paired, one-sided, upper-only and empty face selections. `setMurCellSpeeds()` refuses a view with other extents and a zero speed in one boundary cell, and accepts a zero speed in an interior cell, which Mur does not read. | independent incident-face mask and primitive outputs; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 
-## `core/material`: material owner
+## `core/material`: material owner and dielectric interfaces
 
 `test-chdr-material` tests `MaterialOwner`: the rasterization of a permittivity
 map onto cells, the exact global statistics, the ghost cells at rank seams and
@@ -243,9 +243,10 @@ use the split along x only. Run the tests with
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.material.Owner.{serial,mpi2}` | `test_owner.cpp` (122) · `MaterialOwner` (2 tests) | On a 12 by 14 by 16 grid, every allocated permittivity cell is bitwise equal to the map at its clamped source cell, and count, checksums, minimum and maximum equal a serial host scan; a NaN map makes `homogeneousValue()` throw. | exact lattice value; one against two ranks | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.material.Owner.{serial,mpi2}` | `test_owner.cpp` (119) · `MaterialOwner` (2 tests) | On a 12 by 14 by 16 grid, every allocated permittivity cell is bitwise equal to the map at its clamped source cell, and count, checksums, minimum and maximum equal a serial host scan; a NaN map makes `homogeneousValue()` throw. | exact lattice value; one against two ranks | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.material.Halo.{serial,mpi2}` | `test_halo.cpp` (78) · `MaterialHalo` (3 tests) | With a distinct integer per cell, no allocated cell (faces, edges, corners, rank seams) differs from its source cell, for periodic, open and the 6 mixed axis patterns. | exact lattice value | `unit`, `mpi` | 1.6 / 1.6 |
-| `chdr.material.Derived.{serial,mpi2}` | `test_derived.cpp` (90) · `MaterialDerived` (2 tests) | Every allocated cell of \f$Q=\varepsilon^{-2}\f$ and of the three harmonic face fields is bitwise equal to its closed form; the cache returns the same storage and refuses use before `derive`. | exact lattice value; self-consistency (cache, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.material.Derived.{serial,mpi2}` | `test_derived.cpp` (96) · `MaterialDerived` (2 tests) | Every allocated cell of \f$Q=\varepsilon^{-2}\f$ and of the three harmonic face fields is bitwise equal to its closed form; the cache returns the same storage and refuses use before `derive`. | exact lattice value; self-consistency (cache, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.material.Reconstruction.{serial,mpi2}` | `test_reconstruction.cpp` (129) · `MaterialReconstruction` (4 tests) | In a rectangular cell, a shifted plane cuts a slab and an oblique plane cuts off a tetrahedron. Check their fractions, normals and offsets. An aligned plane and a graded profile need no plane fit. A sheet with opposite interfaces and a junction of three media are flagged. Check the plane fractions also for vanishing projected widths. | exact geometry | `unit`, `mpi` | — |
 
 ## `core/simulation`: simulation manager
 

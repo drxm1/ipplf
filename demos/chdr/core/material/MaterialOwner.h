@@ -30,6 +30,15 @@ namespace chdr::material {
             { sample(cellIdx, Position{}, marked) } -> std::same_as<EpsilonrType>;
         };
 
+    /** @brief The same scalar material map evaluated at any position inside the domain.
+     * @details The operator must be deterministic and callable on the device. At a cell center
+     * it must return the bits of the index-based sampler. Only the latter marks cells.
+     */
+    template <class T>
+    concept PermittivityFunction = requires(const T& sample, const Position& point) {
+        { sample(point) } -> std::same_as<EpsilonrType>;
+    };
+
     /** @brief Global statistics of the owned relative-permittivity samples in epsilon_m, excluding
      * ghosts.
      * @details Nonfinite cells are excluded from extrema and clear allFinite.
@@ -75,9 +84,15 @@ namespace chdr::material {
     struct TwoMaterialMap {
         Geometry geometry_m;
         double inside_m, outside_m;
-        KOKKOS_INLINE_FUNCTION double operator()(CellIndex, Position centre, bool& marked) const {
-            marked = geometry_m.contains(centre[0], centre[1], centre[2]);
+        KOKKOS_INLINE_FUNCTION double operator()(CellIndex, Position center, bool& marked) const {
+            marked = geometry_m.contains(center[0], center[1], center[2]);
             return marked ? inside_m : outside_m;
+        }
+
+        /// Use the same geometry for the probes inside a cell.
+        KOKKOS_INLINE_FUNCTION double operator()(Position point) const {
+            bool marked = false;
+            return (*this)(CellIndex{}, point, marked);
         }
     };
 
