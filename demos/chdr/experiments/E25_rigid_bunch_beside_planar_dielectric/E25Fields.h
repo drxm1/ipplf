@@ -172,8 +172,8 @@ namespace chdr::experiments::e25 {
     /** @brief The relative permittivity \f$\varepsilon_x\f$ of O1VS at the sample of \f$E_x\f$
      * of a cell, as the solver uses it (E25.meas05).
      * @details O1VSOperator pairs \f$A_x\f$ of the cell i, and with it \f$E_x\f$, with the
-     * coefficient HarmonicFace<0> at the index i: the harmonic mean of the permittivities of
-     * the cells i and i + 1 [eymard2000FiniteVolume, section 7.1, Example 7.1, p. 22].
+     * coefficient on its positive x face. For E25 this is the harmonic mean of the values in
+     * cells i and i + 1 [eymard2000FiniteVolume, section 7.1, Example 7.1, p. 22].
      * MaterialOwner keeps one field of this coefficient, which the solver reads, so the value
      * here is the value of the update. The rank that owns the cell copies it from the device,
      * and one MPI sum gives it to every rank. Every rank must call this function with the same
@@ -182,7 +182,7 @@ namespace chdr::experiments::e25 {
      */
     inline double facePermittivityX(const material::MaterialOwner& owner,
                                     const std::array<int, 3>& cell) {
-        const auto coefficient = owner.derive(material::HarmonicFace<0>{});
+        const auto coefficient = material::facePermittivity<0>(owner);
         const auto local       = owner.layout().getLocalNDIndex();
         std::array<double, 2> found{0.0, 0.0};
         bool owned = true;

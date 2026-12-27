@@ -11,7 +11,7 @@
  *     - \rho_{\mathbf i}^{n-1/2},
  * \f]
  * E24.typ, Eq. (E24-continuity), and E25.typ, Eq. (E25-medium-residuals). \f$\varepsilon_d\f$
- * is the face permittivity of the O1VS update (material::HarmonicFace) and
+ * is the positive cell-face permittivity of the O1VS update (material::facePermittivity) and
  * \f$\chi = \varepsilon^2\f$ for \f$\alpha = 1\f$. The sum \f$\sum_d D_d^-\f$ of backward
  * differences over the components on the positive faces is the divergence of the staggered
  * placement [ryu2016potentialfdtd, Appendix A, Eqs. (20), (23)]. Each residual R is a sum of
@@ -100,14 +100,10 @@ namespace chdr::experiments::e25 {
     };
 
     /** @brief The views of the solver's material.
-     * @details The solver has already derived the face permittivities, so derive() returns the
-     * cached fields. Their ghosts are synchronized (MaterialOwner::derive()).
+     * @details The solver has already prepared the face permittivities and their ghosts.
      */
     inline MaterialViews materialViews(const material::MaterialOwner& owner) {
-        return {
-            {owner.derive(material::HarmonicFace<0>{}), owner.derive(material::HarmonicFace<1>{}),
-             owner.derive(material::HarmonicFace<2>{})},
-            owner.epsilon()};
+        return {material::facePermittivity(owner), owner.epsilon()};
     }
 
     /** @brief The product \f$w F_d\f$ of a face weight and a field component, with its

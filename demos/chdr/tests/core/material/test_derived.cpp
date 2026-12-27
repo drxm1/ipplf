@@ -28,6 +28,7 @@ namespace chdr::material::test {
     template <unsigned Axis>
     void checkFace(const MaterialOwner& owner, IndexMap map, bool periodic) {
         const auto face = owner.derive(HarmonicFace<Axis>{});
+        EXPECT_EQ(face.data(), facePermittivity<Axis>(owner).data());
         EXPECT_EQ(mismatches(face, owner.layout(),
                              [&](CellIndex global) {
                                  return faceValue(map, global, Axis, Cells,
@@ -55,6 +56,10 @@ namespace chdr::material::test {
                                              map, global, Cells, {periodic, periodic, periodic}));
                                      }),
                           0U);
+                const auto faces = facePermittivity(owner);
+                EXPECT_EQ(faces[0].data(), owner.derived<HarmonicFace<0>>().data());
+                EXPECT_EQ(faces[1].data(), owner.derived<HarmonicFace<1>>().data());
+                EXPECT_EQ(faces[2].data(), owner.derived<HarmonicFace<2>>().data());
                 checkFace<0>(owner, map, periodic);
                 checkFace<1>(owner, map, periodic);
                 checkFace<2>(owner, map, periodic);
@@ -80,6 +85,10 @@ namespace chdr::material::test {
         EXPECT_THROW(owner.derived<InverseSquare>(), std::out_of_range);
         owner.derive(InverseSquare{});
         EXPECT_THROW(owner.derive(NameCollision{}), std::invalid_argument);
+        // A request for x alone adds just one field to epsilon and its inverse square.
+        const auto x = facePermittivity<0>(owner);
+        EXPECT_EQ(owner.allocatedBytes(), 3 * x.span() * sizeof(double));
+        EXPECT_EQ(x.data(), owner.derived<HarmonicFace<0>>().data());
         // Require the original homogeneous value in ghosts as well as owned cells.
         EXPECT_EQ(mismatches(owner.derive(HarmonicFace<0>{}), owner.layout(),
                              [](CellIndex) {

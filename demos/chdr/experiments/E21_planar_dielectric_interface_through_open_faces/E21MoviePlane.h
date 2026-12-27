@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/input/RunInput.h"
+#include "core/material/O1VSCoefficients.h"
 #include "core/output/RunRecord.h"
 #include "experiments/E16E17_normal_incidence_on_planar_dielectric_interface/E16E17Output.h"
 #include "experiments/E21_planar_dielectric_interface_through_open_faces/E21Box.h"
@@ -43,7 +44,7 @@ namespace chdr::experiments::e21 {
         const auto e = electric.getView(), b = magnetic.getView();
         const auto referenceE = referenceElectric.getView(),
                    referenceB = referenceMagnetic.getView();
-        const auto epsilon    = measurementDetail::permittivities(owner);
+        const auto epsilon    = material::facePermittivity(owner);
         const int ghost       = electric.getNghost(),
                   shift       = marginCells + referenceElectric.getNghost() - ghost;
         const int k           = ghost + electric.getLayout().getDomain()[2].length() / 2;

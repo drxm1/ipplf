@@ -123,13 +123,11 @@ namespace chdr::experiments::e18e19 {
             return amplitudes;
         }
 
-        /// Use the same cached positive-face coefficients as O1VS for the TM energy.
+        /// Use the cached O1-VS coefficients on the positive cell faces for the TM energy.
         inline Kokkos::Array<material::ScalarFieldConstView, 3> energyPermittivity(
             const material::MaterialOwner& owner, bool tm) {
             if (tm)
-                return {owner.derive(material::HarmonicFace<0>{}),
-                        owner.derive(material::HarmonicFace<1>{}),
-                        owner.derive(material::HarmonicFace<2>{})};
+                return material::facePermittivity(owner);
             return {owner.epsilon(), owner.epsilon(), owner.epsilon()};
         }
     }  // namespace measurementDetail
@@ -209,7 +207,7 @@ namespace chdr::experiments::e18e19 {
      * @details The density is \f$(\epsilon_r |E|^2+|B|^2)/2\f$ in the specified
      * units, from [ellingson2020ElectromagneticsVol2, Eqs. (3.20), (3.22)].
      * E18 uses cell permittivity for every component. E19 uses the harmonic
-     * positive-face coefficient cached by the update, as prescribed in E19.meas02.
+     * coefficient at the positive cell face, as prescribed in E19.meas02.
      * Each component belongs to its storing cell, including samples on the interface.
      * The caller supplies E and B_R2 at their common LevelContract time and layout.
      * Only owned cells enter the execution-space reduction. The host receives two sums.

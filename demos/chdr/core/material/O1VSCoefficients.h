@@ -52,4 +52,23 @@ namespace chdr::material {
             return Kokkos::isfinite(product) ? product / (a + b) : 2 / (1 / a + 1 / b);
         }
     };
+
+    /** @brief Permittivity at the positive cell face normal to axis d.
+     * @details Entry \f$\mathbf i\f$ stores \f$\varepsilon_d\f$ at
+     * \f$\mathbf i+\tfrac12\mathbf e_d\f$, the position of \f$A_d\f$ and \f$E_d\f$
+     * in staggered O1-VS. Their weight is the harmonic mean of the two adjacent
+     * cell values [eymard2000FiniteVolume, section 7.1, Example 7.1, p. 22].
+     * The first request for this axis is collective.
+     * The update and the measurements share the cached field, including its ghosts.
+     * @see HarmonicFace, MaterialOwner::derive
+     */
+    template <unsigned d>
+    ScalarFieldConstView facePermittivity(const MaterialOwner& owner) {
+        return owner.derive(HarmonicFace<d>{});
+    }
+
+    /// Request the x, y and z face permittivities in order. Each cache miss is collective.
+    inline Kokkos::Array<ScalarFieldConstView, 3> facePermittivity(const MaterialOwner& owner) {
+        return {facePermittivity<0>(owner), facePermittivity<1>(owner), facePermittivity<2>(owner)};
+    }
 }  // namespace chdr::material

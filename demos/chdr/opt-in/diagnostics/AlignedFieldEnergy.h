@@ -70,11 +70,9 @@ namespace chdr::diagnostics {
         if (state.spatialDiscretization() != SpatialDiscretization::Staggered
             || state.ebReconstructionConvention() != EBReconstructionConvention::R2)
             throw std::invalid_argument("Aligned field energy requires staggered R2 fields");
-        const alignedEnergyDetail::Reduction reduction{
-            state.electricField().getView(),
-            state.magneticField().getView(),
-            {owner.derive(material::HarmonicFace<0>{}), owner.derive(material::HarmonicFace<1>{}),
-             owner.derive(material::HarmonicFace<2>{})}};
+        const alignedEnergyDetail::Reduction reduction{state.electricField().getView(),
+                                                       state.magneticField().getView(),
+                                                       material::facePermittivity(owner)};
         double local = 0, total = 0;
         Kokkos::parallel_reduce("Time-aligned field energy", state.A_n.getFieldRangePolicy(),
                                 reduction, local);

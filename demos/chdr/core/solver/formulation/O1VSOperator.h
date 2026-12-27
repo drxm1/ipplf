@@ -24,9 +24,7 @@ namespace chdr::solver {
         O1VSOperator(const AJFourFieldsType& potential, const material::MaterialOwner& owner,
                      double alpha)
             : potential_m(potential.getView())
-            , face_m{owner.derive(material::HarmonicFace<0>{}),
-                     owner.derive(material::HarmonicFace<1>{}),
-                     owner.derive(material::HarmonicFace<2>{})}
+            , face_m(material::facePermittivity(owner))
             , inverseSquare_m(owner.derive(material::InverseSquare{}))
             , spacing_m(owner.mesh().getMeshSpacing())
             , inverseAlpha_m(1 / alpha) {}
