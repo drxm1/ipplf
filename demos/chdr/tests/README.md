@@ -171,7 +171,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 |---|---|---|---|
 | `src/FieldLayout` | 2 | 1, 215 | 3 / 3 |
 | `src/MaxwellSolvers` | 12 | 14, 1934 | 33 / 33 |
-| `core/material` | 8 | 7, 625 | 10 / 10 |
+| `core/material` | 8 | 7, 787 | 10 / 10 |
 | `core/simulation` | 2 | 1, 218 | 3 / 3 |
 | `core/source` | 2 | 1, 151 | 3 / 3 |
 | `core/input` | 2 | 2, 438 | 14 / 14 |
@@ -246,7 +246,7 @@ use the split along x only. Run the tests with
 | `chdr.material.Owner.{serial,mpi2}` | `test_owner.cpp` (119) · `MaterialOwner` (2 tests) | On a 12 by 14 by 16 grid, every allocated permittivity cell is bitwise equal to the map at its clamped source cell, and count, checksums, minimum and maximum equal a serial host scan; a NaN map makes `homogeneousValue()` throw. | exact lattice value; one against two ranks | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.material.Halo.{serial,mpi2}` | `test_halo.cpp` (78) · `MaterialHalo` (3 tests) | With a distinct integer per cell, no allocated cell (faces, edges, corners, rank seams) differs from its source cell, for periodic, open and the 6 mixed axis patterns. | exact lattice value | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.material.Derived.{serial,mpi2}` | `test_derived.cpp` (96) · `MaterialDerived` (2 tests) | Every allocated cell of \f$Q=\varepsilon^{-2}\f$ and of the three harmonic face fields is bitwise equal to its closed form; the cache returns the same storage and refuses use before `derive`. | exact lattice value; self-consistency (cache, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
-| `chdr.material.Reconstruction.{serial,mpi2}` | `test_reconstruction.cpp` (129) · `MaterialReconstruction` (4 tests) | In a rectangular cell, a shifted plane cuts a slab and an oblique plane cuts off a tetrahedron. Check their fractions, normals and offsets. An aligned plane and a graded profile need no plane fit. A sheet with opposite interfaces and a junction of three media are flagged. Check the plane fractions also for vanishing projected widths. | exact geometry | `unit`, `mpi` | — |
+| `chdr.material.Reconstruction.{serial,mpi2}` | `test_reconstruction.cpp` (291) · `MaterialReconstruction` (8 tests) | In a rectangular cell, a shifted plane cuts a slab and an oblique plane cuts off a tetrahedron. Check their fractions, normals and offsets. An aligned plane and a graded profile need no plane fit. A sheet with opposite interfaces and a junction of three media are flagged. Check the plane fractions also for vanishing projected widths. On each split axis check all slab indices at rank seams, including intersections of open and periodic boundaries. Check the counts, occupancy, extrema and flags for a layer missed by every center, a smooth profile and a sheet with two cuts. A bad sample or a disagreement of the two samplers stops setup on every rank. | exact geometry, refusal | `unit`, `mpi` | — |
 
 ## `core/simulation`: simulation manager
 
