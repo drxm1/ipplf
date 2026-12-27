@@ -12,10 +12,10 @@
  * \f]
  * E24.typ, Eq. (E24-continuity), and E25.typ, Eq. (E25-medium-residuals). \f$\varepsilon_d\f$
  * is the positive cell-face permittivity and \f$\chi\f$ the gauge coefficient of the O1VS
- * update, \f$\chi = \varepsilon^2\f$ for \f$\alpha = 1\f$. Both come from the solver
- * (ChdrSolver::o1vsOperator()), so the residuals measure the evolved equations. The sum
- * \f$\sum_d D_d^-\f$ of backward differences over the components on the positive faces is the
- * divergence of the staggered placement
+ * update, \f$\chi = \varepsilon^2\f$ for \f$\alpha = 1\f$ and the uniform gauge coefficient
+ * (solver::GaugeCoefficient). Both come from the solver (ChdrSolver::o1vsOperator()), so the
+ * residuals measure the evolved equations. The sum \f$\sum_d D_d^-\f$ of backward differences
+ * over the components on the positive faces is the divergence of the staggered placement
  * [ryu2016potentialfdtd, Appendix A, Eqs. (20), (23)]. Each residual R is a sum of
  * terms, and its scale S is the sum of the magnitudes of the terms, with their factors
  * \f$\varepsilon_d\f$ and \f$\chi\f$. diagnostics::reduceResidual() gives

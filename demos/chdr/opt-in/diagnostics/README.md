@@ -131,7 +131,8 @@ decomposition; the last bits of `l2_m` and `scaleL2_m` can (deduction).
   (11)], so the vacuum residuals of an exact medium solution do not vanish. At
   \f$\varepsilon=1\f$ the generalized gauge
   \f$\nabla\cdot(\varepsilon\mathbf A)=-\chi\partial_t\phi\f$ with \f$\chi=\alpha\varepsilon^2\f$
-  [chew2014generalizedgauge, Eqs. (15), (18)] becomes
+  [chew2014generalizedgauge, Eqs. (15), (18)], which is the gauge coefficient of every solver at
+  \f$\varepsilon=1\f$, becomes
   \f$\nabla\cdot\mathbf A+\alpha\partial_t\phi=0\f$, and the O1-VS update adds
   \f$-(1-1/\alpha)D_d^+(D^-\cdot\mathbf A)\f$ to the effective source of vector component \f$d\f$
   (deduction from `O1VSOperator::curlCorrection` and `core/solver/formulation/O1VSUpdate.h`). With
@@ -462,11 +463,13 @@ summands it allocates
    +\sum_d(C_ha)_d(C_hb)_d+\frac{g(a)\,g(b)}{\chi}\Bigr],\f]
 \f[W_\Phi=\frac{\Delta V}{2}\sum_{\mathrm{owned}}\Bigl[\chi\Bigl(\frac{\phi-\phi'}{\Delta t}\Bigr)^2
    +\sum_d\varepsilon_d(D_d^+\phi)(D_d^+\phi')\Bigr],\f]
-with \f$\Delta V=h_xh_yh_z\f$, the harmonic face permittivity \f$\varepsilon_d\f$, the backward
-divergence \f$g=G(\varepsilon a)\f$ of the face-weighted vector potential,
-\f$\chi=\alpha\varepsilon^2\f$ with the cell permittivity, the forward differences \f$D_d^+\f$ and
-the forward curl \f$C_h\f$ [chew2014generalizedgauge, Eqs. (15)-(18); ryu2016potentialfdtd,
-Appendix A]. \f$C_ha\f$ and \f$C_hb\f$ are the raw magnetic fields of the two slots. These are the
+with \f$\Delta V=h_xh_yh_z\f$, the face permittivity \f$\varepsilon_d\f$ and the gauge coefficient
+\f$\chi\f$ that the solver evolves (`ChdrSolver::o1vsOperator()`), the backward divergence
+\f$g=G(\varepsilon a)\f$ of the face-weighted vector potential, the forward differences
+\f$D_d^+\f$ and the forward curl \f$C_h\f$ [chew2014generalizedgauge, Eqs. (15)-(18);
+ryu2016potentialfdtd, Appendix A]. Without a smoothing treatment \f$\varepsilon_d\f$ is the
+harmonic face mean, and for the uniform gauge coefficient \f$\chi=\alpha\varepsilon^2\f$ with the
+cell permittivity. \f$C_ha\f$ and \f$C_hb\f$ are the raw magnetic fields of the two slots. These are the
 cross-level invariants of the leapfrog update [kreiss2002SecondOrderWave, section 2, form before
 Eq. (2.10)], specialized to the masses and stiffness of Chew's equations
 [chew2014generalizedgauge, Eqs. (16)-(18)]. After solve \f$k\f$, \f$W_A\f$ is labelled
@@ -521,7 +524,7 @@ units with unit permeability [ellingson2020ElectromagneticsVol2, section 3.1, Eq
    +\frac{\Delta V}{2}\sum_{\mathrm{owned},d}\overline B_d^{\,2}.\f]
 \f$W_h\f$ is the quantity to compare with a field energy; \f$W_A\f$ is the quantity that the
 update conserves. Each square is sampled at its own component position: E on positive faces with
-the harmonic face permittivity, \f$\overline{\mathbf B}\f$ on edges. These are separate volume
+the face permittivity of the solver, \f$\overline{\mathbf B}\f$ on edges. These are separate volume
 sums, not an energy density at a common point; the component-wise sums follow the discrete inner
 products of [sakkaplangkul2021YeeDispersiveMedia, section 3, Eq. (30)]. "Aligned" refers to time
 only: after solve \f$k\f$ the staggered R2 output is

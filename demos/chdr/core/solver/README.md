@@ -350,6 +350,27 @@ writes them (`smoothing_requested`, `smoothing`, `cut_cells`,
 `flagged_cells`, `margin_cells`, `scalar_bound`, `transverse_bound`,
 `bound_scope`).
 
+`FormulationParameters::gauge_m` selects the gauge coefficient of O1-VS
+(`GaugeCoefficient` in `O1VSOperator.h`). `Uniform`, the default, is
+\f$\chi=\alpha\varepsilon^2\f$ in every cell. `RaisedForStability` raises
+\f$\chi\f$ of a cell to the cellwise bound of the scalar stiffness where that
+bound is larger. This is Chew's coefficient with a parameter \f$\alpha\f$ that
+depends on the position [chew2014generalizedgauge, the sentence that contains
+Eq. (18)], and `alpha_m` is a lower bound of the local parameter. \f$\beta\f$
+is then one up to rounding, so with `Diagonal` the time-step bound is that of
+the vacuum. The policy changes the scalar potential and the longitudinal part
+of the vector potential. With the gauge condition the vector equation is
+Ampere's law for every \f$\chi\f$ [chew2014generalizedgauge, Eqs. (19)–(22)],
+so the start must satisfy the gauge condition with the selected coefficient.
+A start that is made for the other coefficient leaves a gauge residual that
+travels as a scalar wave (deduction in
+`tests/core/solver/formulation/test_smoothing_residuals.cpp`). The solver
+stores one cell field of \f$\chi^{-1}\f$ for this policy, and only if a cell
+needs a raise. A cell whose six cell faces have the harmonic mean is never
+raised, which includes the two outermost layers of an open axis. The run
+record writes the policy and the largest local parameter
+(`gauge_coefficient`, `local_alpha_max`).
+
 No filter is added. NonStandard's axial
 Nyquist endpoint is a repeated root; its recorded growth follows the
 discrete recurrence (deduction from Eq. (3.24)).

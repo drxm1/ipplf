@@ -45,6 +45,12 @@ namespace chdr::output {
          * periodic box. bound_scope is "periodic_box" then, and "interior" for a box with an
          * open axis, where they describe the equations away from the Mur rows only.
          *
+         * local_alpha_max is written for O1-VS only. It is the largest
+         * \f$\chi_{\mathbf i}/\varepsilon_{\mathbf i}^2\f$ over all cells
+         * (solver::O1VSUpdate::largestLocalAlpha()). It equals formulation_alpha unless
+         * gauge_coefficient is "raised_for_stability" and a cell was raised. formulation_alpha
+         * is then a lower bound of the local parameter.
+         *
          * The node is taken by reference, because a copy of a conduit_cpp::Node is a separate
          * tree and the entries would not reach the record.
          */
@@ -62,6 +68,7 @@ namespace chdr::output {
                 return;
             node["scalar_bound"]     = law.scalarBound_m;
             node["transverse_bound"] = law.transverseBound_m;
+            node["local_alpha_max"]  = law.largestLocalAlpha_m;
             node["bound_scope"] =
                 state.A_n.getLayout().isAllPeriodic_m ? "periodic_box" : "interior";
         }
@@ -82,6 +89,8 @@ namespace chdr::output {
                                   : "collocated";
             if (state.hasMaterial()) {
                 node["formulation_alpha"] = state.formulationParameters().alpha_m;
+                node["gauge_coefficient"] =
+                    solver::gaugeCoefficientName(state.formulationParameters().gauge_m);
                 materialLawRecord(node, state);
             }
         }

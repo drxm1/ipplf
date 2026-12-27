@@ -2,11 +2,15 @@
  * @brief Check the entries of the run record that name the material law of the solver.
  * @details describeRun() is called for a ChDRSimulationManager on 16 x 8 x 8 cells of three
  * different widths. A slab is normal to x, and its lower side lies at 0.3 of the layer 4, which
- * has 64 cells.
+ * has 64 cells, unless a test says otherwise.
  * - MaterialLawOfO1VS: with Diagonal the record has the treatment, the three cell counts, both
- *   bounds and their scope, in a periodic and in an open box.
+ *   bounds and their scope, in a periodic and in an open box. The gauge coefficient is the
+ *   uniform one, and the largest local gauge parameter is the parameter itself.
+ * - RaisedGaugeCoefficient: with RaisedForStability and the gauge parameter 5/4 the record
+ *   names the policy, the parameter and the largest local gauge parameter, which is above
+ *   the parameter.
  * - MaterialLawOfHomogeneous: a Homogeneous solver records the treatment of its owner with its
- *   counts and no bound.
+ *   counts, the uniform gauge coefficient, no bound and no local gauge parameter.
  * - MaterialLawWithFlaggedCells: a requested treatment that is not in effect records its
  *   counts, here 64 flagged cells.
  * - MaterialLawWithoutTreatment: without a treatment the record has no cell count.
@@ -58,7 +62,31 @@ namespace {
             EXPECT_EQ(solver["transverse_bound"].to_float64(), law.transverseBound_m);
             EXPECT_EQ(solver["bound_scope"].as_string(), periodic ? "periodic_box" : "interior");
             EXPECT_EQ(solver["time_step_bound"].to_float64(), run.solver().maxStableTimeStep());
+            EXPECT_EQ(solver["gauge_coefficient"].as_string(), "uniform");
+            EXPECT_EQ(solver["local_alpha_max"].to_float64(), 1);
         }
+    }
+
+    /** @brief The record names the raised gauge coefficient and its largest local parameter.
+     * @details The upper side of this slab lies at 0.3 of the layer 5, whose cell centers lie
+     * in the vacuum, and the gauge parameter is 5/4. The cells of the layer 5 are raised. Their
+     * local gauge parameter is above the gauge parameter, while the scalar bound is one except
+     * for a rounding. So no two of the three entries can be taken for each other.
+     */
+    TEST(RunRecord, RaisedGaugeCoefficient) {
+        simulation::ChdrSolverSettings settings;
+        settings.formulation_m = solver::FormulationParameters{
+            solver::MaterialFormulation::O1VS, 1.25, solver::GaugeCoefficient::RaisedForStability};
+        Manager run(recordBox(true), recordSlab(4, 1, 2, 5.3), settings, Diagonal{});
+        auto record     = output::describeRun("test", recordBox(true), run.solver(), 0);
+        auto solver     = record.effective_m["solver"];
+        const auto& law = run.solver().materialLaw();
+        EXPECT_EQ(solver["gauge_coefficient"].as_string(), "raised_for_stability");
+        EXPECT_EQ(solver["formulation_alpha"].to_float64(), 1.25);
+        EXPECT_GT(law.largestLocalAlpha_m, 1.5);
+        EXPECT_EQ(solver["local_alpha_max"].to_float64(), law.largestLocalAlpha_m);
+        EXPECT_LT(law.scalarBound_m, 1.01);
+        EXPECT_EQ(solver["scalar_bound"].to_float64(), law.scalarBound_m);
     }
 
     /// A Homogeneous solver records the treatment of its owner and no bound of O1-VS.
@@ -75,6 +103,8 @@ namespace {
         EXPECT_FALSE(solver.has_child("scalar_bound"));
         EXPECT_FALSE(solver.has_child("transverse_bound"));
         EXPECT_FALSE(solver.has_child("bound_scope"));
+        EXPECT_EQ(solver["gauge_coefficient"].as_string(), "uniform");
+        EXPECT_FALSE(solver.has_child("local_alpha_max"));
     }
 
     /** @brief A requested treatment that is not in effect records its counts.

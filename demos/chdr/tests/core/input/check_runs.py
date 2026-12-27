@@ -187,17 +187,21 @@ def check_material_law(record, formulation):
 
     chdr-vacuum-wave has no material update and none of these entries. interface-movies and
     planar-interface evolve O1-VS: both names of the treatment are 'disabled', no cell count is
-    written because no interface was looked for, and both bounds are one
+    written because no interface was looked for, and both bounds are one. The gauge coefficient
+    is the uniform one, so the largest local gauge parameter is the parameter itself
     (output::run_record_detail::materialLawRecord).
     """
     solver, counts = record['effective']['solver'], {'cut_cells', 'flagged_cells', 'margin_cells'}
     bounds = {'scalar_bound', 'transverse_bound', 'bound_scope'}
+    gauge = {'gauge_coefficient', 'local_alpha_max'}
     assert solver['formulation'] == formulation and not counts & solver.keys()
     if formulation == 'Vacuum':
-        assert not (bounds | {'smoothing_requested', 'smoothing'}) & solver.keys()
+        assert not (bounds | gauge | {'smoothing_requested', 'smoothing'}) & solver.keys()
         return
     assert solver['smoothing_requested'] == solver['smoothing'] == 'disabled'
     assert solver['scalar_bound'] == solver['transverse_bound'] == 1
+    assert solver['gauge_coefficient'] == 'uniform'
+    assert solver['local_alpha_max'] == solver['formulation_alpha']
     periodic = all(record['effective']['box']['periodic'])
     assert solver['bound_scope'] == ('periodic_box' if periodic else 'interior')
 

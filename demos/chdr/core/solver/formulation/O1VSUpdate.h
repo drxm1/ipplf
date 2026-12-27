@@ -46,6 +46,38 @@ namespace chdr::solver {
         }
     };
 
+    /// The local gauge parameter \f$\chi_{\mathbf i}/\varepsilon_{\mathbf i}^2\f$ of one cell,
+    /// with \f$\chi\f$ as O1VSUpdate evolves it (GaugeCoefficient).
+    struct LocalGaugeParameter {
+        O1VSOperator op_m;
+        KOKKOS_INLINE_FUNCTION double operator()(int i, int j, int k) const {
+            return op_m.chi(i, j, k) / (op_m.epsilon_m(i, j, k) * op_m.epsilon_m(i, j, k));
+        }
+    };
+    static_assert(CellValue<LocalGaugeParameter>);
+
+    /** @brief Cell rule for material::MaterialOwner::evaluate(): \f$\chi^{-1}\f$ of
+     * GaugeCoefficient::RaisedForStability.
+     * @details In a cell with \f$d_{\mathbf i}>\alpha\varepsilon_{\mathbf i}^2\f$ the rule
+     * returns \f$1/d_{\mathbf i}\f$, with the majorant d of ScalarStiffnessBound. In every
+     * other cell it returns the reciprocal that the operator of the uniform coefficient reads.
+     * Such a cell therefore keeps the bits of GaugeCoefficient::Uniform, and no expression of
+     * the uniform coefficient is written a second time. The rule has no face axis: the owner
+     * evaluates it in the owned cells and synchronizes the ghosts.
+     */
+    struct RaisedInverseChi {
+        static constexpr int ForwardAxis = -1;
+        ScalarStiffnessBound majorant_m;
+        O1VSOperator uniform_m;
+        KOKKOS_INLINE_FUNCTION double operator()(material::ScalarFieldConstView, int i, int j,
+                                                 int k) const {
+            const double d = majorant_m(i, j, k);
+            return d > uniform_m.chi(i, j, k)
+                       ? 1 / d
+                       : uniform_m.inverseTimeDerivativeCoefficient(0, i, j, k);
+        }
+    };
+
     /// Reciprocal of a cell field, for example of one face permittivity.
     struct Reciprocal {
         material::ScalarFieldConstView field_m;
@@ -87,11 +119,21 @@ namespace chdr::solver {
      */
     class O1VSUpdate final : public MaterialUpdate {
     public:
-        /// Derive immutable coefficients collectively; prototype supplies allocation geometry.
-        O1VSUpdate(const material::MaterialOwner& owner, double alpha, AJFourFieldsType& prototype)
+        /** @brief Derive immutable coefficients collectively; prototype supplies allocation
+         * geometry.
+         * @param gauge With GaugeCoefficient::RaisedForStability and a scalar bound of the
+         * uniform coefficient above one, the constructor stores \f$\chi^{-1}\f$ of the raised
+         * coefficient in one cell field (raiseGaugeCoefficient()). In every other case it
+         * stores no field, and the update is that of GaugeCoefficient::Uniform in every bit.
+         */
+        O1VSUpdate(const material::MaterialOwner& owner, double alpha, GaugeCoefficient gauge,
+                   AJFourFieldsType& prototype)
             : operator_m(prototype, owner, alpha)
             , scalarBound_m(evaluateScalarBound(owner, prototype))
-            , transverseBound_m(evaluateTransverseBound(owner, prototype)) {
+            , transverseBound_m(evaluateTransverseBound(owner, prototype))
+            , largestLocalAlpha_m(alpha) {
+            if (gauge == GaugeCoefficient::RaisedForStability && scalarBound_m > 1)
+                raiseGaugeCoefficient(owner, prototype);
             effective_m.initialize(prototype.get_mesh(), prototype.getLayout());
         }
 
@@ -138,8 +180,9 @@ namespace chdr::solver {
          * real negative eigenvalues \f$\lambda_j\f$ and a complete system of eigenvectors is
          * stable if \f$\max_j\lvert\lambda_j\rvert k^2<4\f$ [kreiss2002SecondOrderWave,
          * section 2, text after Eq. (2.9), p. 1945]. Below, M is the diagonal matrix of the face
-         * permittivities and \f$\chi\f$ that of the gauge coefficient. Both are positive:
-         * transverseBound() refuses a face permittivity that is not.
+         * permittivities and \f$\chi\f$ that of the gauge coefficient, for either
+         * GaugeCoefficient. Both are positive: transverseBound() refuses a face permittivity
+         * that is not, and scalarBound() a gauge coefficient that is not.
          *
          * Deduction for the scalar equation: \f$A=-\chi^{-1}G^TMG\f$ is similar to the symmetric
          * matrix \f$-\chi^{-1/2}G^TMG\chi^{-1/2}\f$. This has real eigenvalues, none of them
@@ -188,9 +231,19 @@ namespace chdr::solver {
          * @details Exactly one if no smoothing treatment is in effect
          * (material::MaterialOwner::effectiveTreatment()). Then
          * \f$d_{\mathbf i}=\varepsilon_{\mathbf i}\le\alpha\varepsilon_{\mathbf i}^2\f$ for
-         * \f$\alpha\f$ and \f$\varepsilon\f$ at least one, and nothing is evaluated.
+         * \f$\alpha\f$ and \f$\varepsilon\f$ at least one, and nothing is evaluated. With a
+         * stored raised coefficient it is one except for a rounding (raiseGaugeCoefficient()).
          */
         double scalarBound() const { return scalarBound_m; }
+        /** @brief Largest local gauge parameter
+         * \f$\chi_{\mathbf i}/\varepsilon_{\mathbf i}^2\f$ over the owned cells of all ranks
+         * (GaugeCoefficient).
+         * @details For the uniform coefficient this is the parameter \f$\alpha\f$ itself, and
+         * nothing is evaluated. For a stored raised coefficient it is evaluated once at
+         * construction. \f$\alpha\f$ is a lower bound of the local parameter and need not be
+         * its smallest value: a map can raise every cell.
+         */
+        double largestLocalAlpha() const { return largestLocalAlpha_m; }
         /** @brief \f$\beta_T=\max(1,\max_f\varepsilon_f^{-1})\f$ over the cell faces of the
          * owned cells of all ranks.
          * @details Exactly one if no smoothing treatment is in effect, and nothing is
@@ -248,9 +301,35 @@ namespace chdr::solver {
                     largest = std::max(largest, largestPositive(prototype, Reciprocal{face}));
             return largest;
         }
+        /** @brief Replace the uniform gauge coefficient by that of
+         * GaugeCoefficient::RaisedForStability.
+         * @details Collective: one evaluation of RaisedInverseChi with one exchange of its
+         * ghosts, and two reductions. The field is local to this function. The view of the
+         * operator keeps its allocation, and a time step exchanges nothing more than before.
+         *
+         * The scalar bound is evaluated again with the stored coefficient, as
+         * \f$d_{\mathbf i}/(1/\chi^{-1}_{\mathbf i})\f$. In real arithmetic the result is one.
+         * The two rounded divisions can raise it above one by a few units in the last place.
+         * maxStableTimeStep() then returns the bound of the vacuum or a value below it by
+         * about half that relative amount, and ChdrSolver compares a step with this returned
+         * bound.
+         *
+         * Both reductions refuse a coefficient that is not positive and finite, on every rank.
+         * This includes a map that the uniform coefficient admits: for a permittivity near
+         * the square root of the largest double the stored reciprocal can round to a subnormal
+         * value whose reciprocal, which chi() returns, is infinite.
+         */
+        void raiseGaugeCoefficient(const material::MaterialOwner& owner,
+                                   const AJFourFieldsType& prototype) {
+            const auto inverseChi = owner.evaluate(
+                RaisedInverseChi{ScalarStiffnessBound(owner, operator_m.face_m), operator_m});
+            operator_m.readInverseChiFrom(inverseChi->getView());
+            scalarBound_m       = evaluateScalarBound(owner, prototype);
+            largestLocalAlpha_m = largestPositive(prototype, LocalGaugeParameter{operator_m});
+        }
 
         O1VSOperator operator_m;
-        double scalarBound_m, transverseBound_m;
+        double scalarBound_m, transverseBound_m, largestLocalAlpha_m;
         AJFourFieldsType effective_m;
     };
 }  // namespace chdr::solver

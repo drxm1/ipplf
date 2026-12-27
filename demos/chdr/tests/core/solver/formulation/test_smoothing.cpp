@@ -12,6 +12,13 @@
  *   a closed form for a slab normal to each axis, and the memory of the owner against that of
  *   Disabled.
  * - ScalarBoundUsesGaugeCoefficient: the same bound for a gauge parameter above one.
+ * - RaisedGaugeOfShiftedSlab: with GaugeCoefficient::RaisedForStability the cut layer gets
+ *   the gauge coefficient of its closed form, every other cell keeps the bits of the uniform
+ *   coefficient, and the time-step bound is that of the vacuum. One slab lies in the vacuum
+ *   and one in a medium of the permittivity 5/4, with a second cut layer that is not raised.
+ * - RaisedGaugeWithoutRaise: if no cell needs a raise, the solver is that of the uniform
+ *   coefficient in every bit. The homogeneous update refuses the policy, and O1-VS refuses a
+ *   value that is no policy.
  * - FlaggedCellsAreCounted: a sheet inside one cell layer gives flagged cells and no cut
  *   cell.
  * - BoundIsAtLeastOne: without a vacuum cell the bound is one and the time-step bound is that
@@ -20,12 +27,15 @@
  *   positive and finite in one cell.
  * - BaseDefaultStepIsRefused: a solver whose base default step exceeds its bound refuses to
  *   use it and accepts a step from setSafetyFactor().
- * - OpenBox: a slab that reaches Mur faces is accepted, and the outer layers stay uncut.
+ * - OpenBox: a slab that reaches Mur faces is accepted, and the outer layers stay uncut. Under
+ *   RaisedForStability exactly the vacuum cells below the remaining cut cells are raised,
+ *   also in the innermost layer of the uncut margin.
  * - BelowOneBetweenCenters: the solver refuses a permittivity below one that only the
  *   interface reconstruction meets.
  *
  * CTest entries: chdr.solver.formulation.o1vs.serial and chdr.solver.formulation.o1vs.mpi2.
  */
+#include <array>
 #include <cmath>
 #include <concepts>
 #include <gtest/gtest.h>
@@ -47,6 +57,9 @@ namespace {
     using Disabled = material::Smoothing<SmoothingTreatment::Disabled>;
     using Manager  = simulation::ChDRSimulationManager<>;
     using Slab     = material::TwoMaterialMap<material::PlanarSlab>;
+
+    constexpr auto UNIFORM = solver::GaugeCoefficient::Uniform;
+    constexpr auto RAISED  = solver::GaugeCoefficient::RaisedForStability;
 
     // UniformMap has no position overload. Only a treatment that reconstructs needs one. A type
     // that is no sampler is refused for every treatment.
@@ -205,6 +218,135 @@ namespace {
         EXPECT_NEAR(run.solver().materialLaw().scalarBound_m, closedBound(0, true) / 1.25, 1e-5);
     }
 
+    /// Solver settings of O1-VS with one gauge parameter and one gauge coefficient policy.
+    simulation::ChdrSolverSettings o1vs(double alpha, solver::GaugeCoefficient gauge) {
+        simulation::ChdrSolverSettings settings;
+        settings.formulation_m =
+            solver::FormulationParameters{solver::MaterialFormulation::O1VS, alpha, gauge};
+        return settings;
+    }
+
+    bool sameBits(double a, double b) {
+        return Kokkos::bit_cast<std::uint64_t>(a) == Kokkos::bit_cast<std::uint64_t>(b);
+    }
+
+    /** @brief Count the cells of this rank, ghosts included, whose \f$\chi^{-1}\f$ a rule
+     * rejects.
+     * @param accept Called with the global cell index, with \f$\chi^{-1}\f$ as the update of
+     * run reads it, and with that of uniform. The index of a ghost cell lies one layer beyond
+     * the owned range of this rank; in a periodic box the caller reduces it.
+     * @details The product of the factor and the cell field is formed on the host, from the
+     * operands that the update kernel multiplies.
+     */
+    template <std::predicate<std::array<int, 3>, double, double> Accept>
+    std::uint64_t rejectedInverseChi(Manager& run, Manager& uniform, Accept accept) {
+        const auto a     = run.solver().o1vsOperator(run.solver().A_n);
+        const auto b     = uniform.solver().o1vsOperator(uniform.solver().A_n);
+        const auto first = run.solver().A_n.getLayout().getLocalNDIndex().first();
+        const auto evolved =
+            Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), a.inverseChiField_m);
+        const auto plain =
+            Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), b.inverseChiField_m);
+        std::uint64_t rejected = 0;
+        for (int i = 0; i < int(evolved.extent(0)); ++i)
+            for (int j = 0; j < int(evolved.extent(1)); ++j)
+                for (int k = 0; k < int(evolved.extent(2)); ++k)
+                    rejected += !accept(
+                        std::array<int, 3>{i - 1 + first[0], j - 1 + first[1], k - 1 + first[2]},
+                        a.inverseChiFactor_m * evolved(i, j, k),
+                        b.inverseChiFactor_m * plain(i, j, k));
+        return rejected;
+    }
+
+    /** @brief The majorant d in the cut layer of a slab normal to x whose upper side lies at
+     * 0.3 of a cell.
+     * @details The cell centers of the cut layer lie outside the slab. The link through the
+     * cell face below has the share 0.8 inside the slab, and its harmonic mean is that of the
+     * two media. The four cell faces parallel to the normal have the share 0.3 inside the slab
+     * and the harmonic mean of the outer medium. For the permittivities 4 and 1 this is
+     * closedBound(0, true).
+     */
+    double closedMajorant(double inside, double outside) {
+        const double link     = 1 / (0.8 / inside + 0.2 / outside);
+        const double harmonic = 2 * inside * outside / (inside + outside);
+        return outside + weight(0) * (link - harmonic)
+               + 2 * (weight(1) + weight(2)) * 0.3 * (inside - outside);
+    }
+
+    /** @brief The raised gauge coefficient of a slab whose upper side lies at 0.3 of the layer 5.
+     * @details Only the cut layer 5 has \f$d>\alpha\varepsilon^2\f$. There \f$\chi=d\f$, and
+     * the local gauge parameter is d over the square of the outer permittivity. Every other
+     * cell, ghosts included, keeps the bits of the uniform coefficient. The scalar bound and
+     * the time-step bound are those of the vacuum except for the rounding of
+     * \f$d/(1/\chi^{-1})\f$.
+     */
+    void expectRaisedCutLayer(double lower, double inside, double outside, double alpha) {
+        const double d  = closedMajorant(inside, outside);
+        const Slab body = slab(lower, 5.3, inside, outside);
+        Manager run(box(), body, o1vs(alpha, RAISED), Diagonal{});
+        Manager uniform(box(), body, o1vs(alpha, UNIFORM), Diagonal{});
+        const auto& law = run.solver().materialLaw();
+        ASSERT_GT(d, alpha * outside * outside);
+        EXPECT_GT(uniform.solver().materialLaw().scalarBound_m, 1);
+        EXPECT_EQ(uniform.solver().materialLaw().largestLocalAlpha_m, alpha);
+        EXPECT_TRUE(run.solver().o1vsOperator(run.solver().A_n).storedChi_m);
+        EXPECT_NEAR(law.largestLocalAlpha_m, d / (outside * outside), 1e-5);
+        EXPECT_DOUBLE_EQ(law.scalarBound_m, 1);
+        EXPECT_DOUBLE_EQ(run.solver().maxStableTimeStep(), vacuumBound());
+        EXPECT_TRUE(run.solver().admitsTimeStep(0.98 * vacuumBound()));
+        const auto accept = [d](std::array<int, 3> cell, double evolved, double plain) {
+            return (cell[0] + CELLS[0]) % CELLS[0] == 5 ? std::abs(evolved - 1 / d) < 1e-5
+                                                        : sameBits(evolved, plain);
+        };
+        EXPECT_EQ(rejectedInverseChi(run, uniform, accept), 0u);
+    }
+
+    /** @brief The raised gauge coefficient of a slab in the vacuum and of one in a medium.
+     * @details The gauge parameter is 11/10. The first slab has its lower side on a cell face.
+     * For its permittivity 3.96 the reciprocal that the uniform operator reads,
+     * \f$(1/\alpha)(1/\varepsilon^2)\f$, differs in its last bits from
+     * \f$1/(\alpha\varepsilon^2)\f$. So a cell that is not raised keeps its bits only if it
+     * gets the product of the operator itself.
+     *
+     * The second slab has the permittivity 5 in a medium of the permittivity 5/4 and its
+     * lower side at 0.3 of the layer 2. Its raised cells have a permittivity above one, so
+     * their local gauge parameter differs from their gauge coefficient. The cell centers of
+     * the layer 2 lie in the slab. Their majorant of about 5.86 lies between
+     * \f$\alpha\varepsilon=5.5\f$ and \f$\alpha\varepsilon^2=27.5\f$, so a threshold with the
+     * wrong power of the permittivity would change this layer.
+     */
+    TEST(Smoothing, RaisedGaugeOfShiftedSlab) {
+        expectRaisedCutLayer(2, 3.96, 1, 1.1);
+        expectRaisedCutLayer(2.3, 5, 1.25, 1.1);
+    }
+
+    /** @brief RaisedForStability stores no coefficient if no cell needs a raise.
+     * @details A slab on cell faces has no cut cell. For the shifted slab the gauge parameter
+     * two exceeds the largest ratio \f$d/\varepsilon^2\f$ of 1.76. In both cases the solver is
+     * that of the uniform coefficient in every bit. Homogeneous refuses the policy, and O1-VS
+     * refuses a value that is no policy.
+     */
+    TEST(Smoothing, RaisedGaugeWithoutRaise) {
+        const auto same = [](std::array<int, 3>, double evolved, double plain) {
+            return sameBits(evolved, plain);
+        };
+        for (const double upper : {5.0, 5.3}) {
+            Manager run(box(), slab(2, upper), o1vs(2, RAISED), Diagonal{});
+            Manager uniform(box(), slab(2, upper), o1vs(2, UNIFORM), Diagonal{});
+            EXPECT_FALSE(run.solver().o1vsOperator(run.solver().A_n).storedChi_m);
+            EXPECT_EQ(run.solver().materialLaw().scalarBound_m, 1);
+            EXPECT_EQ(run.solver().materialLaw().largestLocalAlpha_m, 2);
+            EXPECT_EQ(run.solver().maxStableTimeStep(), uniform.solver().maxStableTimeStep());
+            EXPECT_EQ(rejectedInverseChi(run, uniform, same), 0u);
+        }
+        simulation::ChdrSolverSettings homogeneous;
+        homogeneous.formulation_m =
+            solver::FormulationParameters{solver::MaterialFormulation::Homogeneous, 1, RAISED};
+        EXPECT_THROW(Manager(box(), UniformMap{2}, homogeneous), IpplException);
+        const auto unknown = static_cast<solver::GaugeCoefficient>(2);
+        EXPECT_THROW(Manager(box(), slab(2, 5), o1vs(1, unknown), Diagonal{}), IpplException);
+    }
+
     /** @brief A sheet inside one cell layer gives flagged cells and no cut cell.
      * @details The sheet contains the cell centers of the layer 4 and none of its corners. Such
      * a cell has two interfaces with opposite normals. It is flagged, keeps the permittivity of
@@ -277,12 +419,29 @@ namespace {
         EXPECT_EQ(solver.completedSolves(), 1);
     }
 
+    /** @brief Accept a cell of rejectedInverseChi() for slab(3.3, 10) in the open box.
+     * @details The cut cells that remain have the x index 3 and the y and z indices 3 or 4. The
+     * vacuum cell below each of them lies in the layer 2 of x, the innermost layer of the
+     * uncut margin, and is raised to closedBound(0, false). Every other cell keeps the bits of
+     * the uniform coefficient. This includes the cut cells and their neighbors inside the slab,
+     * whose majorant lies between \f$\varepsilon\f$ and \f$\varepsilon^2\f$, and the two
+     * outermost layers of every axis with the ghosts beyond them.
+     */
+    bool raisedBelowCutCells(std::array<int, 3> cell, double evolved, double plain) {
+        const bool central = (cell[1] == 3 || cell[1] == 4) && (cell[2] == 3 || cell[2] == 4);
+        return cell[0] == 2 && central ? std::abs(1 / evolved - closedBound(0, false)) < 1e-5
+                                       : sameBits(evolved, plain);
+    }
+
     /** @brief A slab that reaches the Mur faces of an open box is accepted.
      * @details The lower side of the first slab cuts the 8 x 8 cells of the layer 4. The three
      * outermost layers of y and of z are left uncut, so 2 x 2 cut cells remain. The vacuum
      * cell below each of them has the ratio of ScalarBoundOfShiftedSlab. No other cell has a
      * larger one: every other cell with a changed cell face has the permittivity 4.
-     * The lower side of the second slab cuts the layer 1, which is an outer layer of x. No cut
+     * The second slab cuts the layer 3, the first layer of x inside the margin. With
+     * RaisedForStability exactly the four vacuum cells below its cut cells are raised, and
+     * their local gauge parameter is that ratio (raisedBelowCutCells()).
+     * The lower side of the third slab cuts the layer 1, which is an outer layer of x. No cut
      * cell remains, and the owner is that of Disabled.
      */
     TEST(Smoothing, OpenBox) {
@@ -292,6 +451,10 @@ namespace {
         EXPECT_EQ(law.cells_m.cut_m, 64u);
         EXPECT_EQ(law.cells_m.margin_m, 60u);
         EXPECT_NEAR(law.scalarBound_m, closedBound(0, false), 1e-5);
+        Manager raised(box(false), slab(3.3, 10), o1vs(1, RAISED), Diagonal{});
+        Manager uniform(box(false), slab(3.3, 10), o1vs(1, UNIFORM), Diagonal{});
+        EXPECT_NEAR(raised.solver().materialLaw().largestLocalAlpha_m, closedBound(0, false), 1e-5);
+        EXPECT_EQ(rejectedInverseChi(raised, uniform, raisedBelowCutCells), 0u);
         Manager outer(box(false), slab(1.3, 10), {}, Diagonal{}), plain(box(false), slab(1.3, 10));
         EXPECT_EQ(outer.solver().materialLaw().cells_m.margin_m, 64u);
         EXPECT_EQ(outer.solver().materialLaw().effective_m, SmoothingTreatment::Disabled);

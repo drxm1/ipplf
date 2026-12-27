@@ -206,6 +206,10 @@ namespace chdr::solver {
         /// Bound of the transverse part of the vector equation, O1VSUpdate::transverseBound().
         /// One if no treatment is in effect.
         double transverseBound_m = 1;
+        /// Largest local gauge parameter, O1VSUpdate::largestLocalAlpha(). The parameter
+        /// FormulationParameters::alpha_m itself unless a raised coefficient is stored
+        /// (GaugeCoefficient).
+        double largestLocalAlpha_m = 1;
     };
 
     /** @brief Own the solve count and reconstruction choice, preserving base slot storage.
@@ -622,14 +626,15 @@ namespace chdr::solver {
             return dynamic_cast<const O1VSUpdate*>(update_m.get());
         }
 
-        /// The treatment and the cell counts of the owner, and the two bounds of an O1-VS
-        /// update. Call it after update_m is set.
+        /// The treatment and the cell counts of the owner, and the two bounds and the largest
+        /// local gauge parameter of an O1-VS update. Call it after update_m is set.
         MaterialLawSummary summarize(const material::MaterialOwner& owner) const {
             MaterialLawSummary law{owner.requestedTreatment(), owner.effectiveTreatment(),
                                    owner.interfaceCounts()};
             if (const auto* update = o1vsUpdate()) {
-                law.scalarBound_m     = update->scalarBound();
-                law.transverseBound_m = update->transverseBound();
+                law.scalarBound_m       = update->scalarBound();
+                law.transverseBound_m   = update->transverseBound();
+                law.largestLocalAlpha_m = update->largestLocalAlpha();
             }
             return law;
         }
