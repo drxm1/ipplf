@@ -66,7 +66,7 @@ namespace chdr::output {
         template <class Solver>
         void writeDiagnostics(long long step, Solver& state, const material::MaterialOwner& owner) {
             checkStep(step);
-            const auto energy    = diagnostics::potentialEnergy(state, owner);
+            const auto energy    = diagnostics::potentialEnergy(state);
             const double aligned = diagnostics::alignedFieldEnergy(state, owner);
             if (!std::isfinite(energy.vector_m.total()) || !std::isfinite(aligned))
                 throw std::runtime_error("Nonfinite energy in material movie");

@@ -33,8 +33,6 @@
 
 #include "core/base/LevelContract.h"
 #include "core/input/UnitSystem.h"
-#include "core/material/MaterialOwner.h"
-#include "core/material/O1VSCoefficients.h"
 #include "experiments/E18E19_oblique_incidence_on_planar_dielectric_interface/E18E19Output.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Energy.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Gates.h"
@@ -174,16 +172,15 @@ namespace chdr::experiments::e25 {
      * @details O1VSOperator pairs \f$A_x\f$ of the cell i, and with it \f$E_x\f$, with the
      * coefficient on its positive x face. For E25 this is the harmonic mean of the values in
      * cells i and i + 1 [eymard2000FiniteVolume, section 7.1, Example 7.1, p. 22].
-     * MaterialOwner keeps one field of this coefficient, which the solver reads, so the value
-     * here is the value of the update. The rank that owns the cell copies it from the device,
-     * and one MPI sum gives it to every rank. Every rank must call this function with the same
-     * cell.
+     * The value is read from ChdrSolver::o1vsOperator(), so it is the coefficient of the
+     * update. The rank that owns the cell copies it from the device, and one MPI sum gives it
+     * to every rank. Every rank must call this function with the same cell.
      * @throws std::runtime_error If not exactly one rank owns the cell.
      */
-    inline double facePermittivityX(const material::MaterialOwner& owner,
-                                    const std::array<int, 3>& cell) {
-        const auto coefficient = material::facePermittivity<0>(owner);
-        const auto local       = owner.layout().getLocalNDIndex();
+    inline double facePermittivityX(const Solver& solver, const std::array<int, 3>& cell) {
+        const auto coefficient = solver.o1vsOperator(solver.A_n).face_m[0];
+        const auto& layout     = solver.A_n.getLayout();
+        const auto local       = layout.getLocalNDIndex();
         std::array<double, 2> found{0.0, 0.0};
         bool owned = true;
         int index[3];
@@ -196,7 +193,7 @@ namespace chdr::experiments::e25 {
             Kokkos::deep_copy(found[0], Kokkos::subview(coefficient, index[0], index[1], index[2]));
             found[1] = 1.0;
         }
-        MPI_Allreduce(MPI_IN_PLACE, found.data(), 2, MPI_DOUBLE, MPI_SUM, owner.layout().comm);
+        MPI_Allreduce(MPI_IN_PLACE, found.data(), 2, MPI_DOUBLE, MPI_SUM, layout.comm);
         if (found[1] != 1.0)
             throw std::runtime_error("Not exactly one rank owns the cell of the E25 epsilon_x");
         return found[0];

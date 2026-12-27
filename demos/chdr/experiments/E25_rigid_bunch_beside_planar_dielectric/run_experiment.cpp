@@ -54,15 +54,14 @@ namespace chdr::experiments::e25 {
      */
     class Observation {
     public:
-        Observation(Solver& solver, const material::MaterialOwner& owner, SourceWriter writer,
-                    const RunPlan& plan, int stepsPerPass, long long lastSolve,
-                    const input::ChdrYamlRunInput& request)
+        Observation(Solver& solver, SourceWriter writer, const RunPlan& plan, int stepsPerPass,
+                    long long lastSolve, const input::ChdrYamlRunInput& request)
             : plan_m(plan)
             , units_m(request.units_m)
             , stepsPerPass_m(stepsPerPass)
             , lastSolve_m(lastSolve)
             , gates_m(gates(stepsPerPass))
-            , residuals_m(solver, owner, std::move(writer))
+            , residuals_m(solver, std::move(writer))
             , energyTable_m(request.outputDirectory_m, "energy.csv",
                             "gate,gap_mm,m,f_Hz,quantity,J_per_m_per_Hz", communicator(solver),
                             "E25")
@@ -187,7 +186,7 @@ namespace chdr::experiments::e25 {
         recordPasses(effective, solver, stepsPerPass, lastSolve, integralError);
         if (plan.gap_m)
             effective["interface_epsilon_x"] = facePermittivityX(
-                simulation.material(),
+                solver,
                 interfaceSampleCell(fieldPlaces(plan), solver.levelContract(), plan.level_m));
         if (video)
             video->record(effective["video"]);
@@ -242,8 +241,7 @@ namespace chdr::experiments::e25 {
         const double integralError = loadStart(simulation, plan);
         auto writer                = installSource(simulation, plan);
         output::prepareRunDirectory(request.outputDirectory_m, solver.A_n.getLayout().comm);
-        Observation observation(solver, simulation.material(), std::move(writer), plan,
-                                stepsPerPass, solves, request);
+        Observation observation(solver, std::move(writer), plan, stepsPerPass, solves, request);
         simulation.advance(static_cast<int>(solves),
                            [&](long long, Solver& state, const material::MaterialOwner&) {
                                observation.observe(state);

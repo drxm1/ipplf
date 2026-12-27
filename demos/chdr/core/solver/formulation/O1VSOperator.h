@@ -13,21 +13,26 @@ namespace chdr::solver {
      * [chew2014generalizedgauge, Eqs. (15)--(18)].
      * Views own allocation references; mesh/layout and synchronized one-cell halos
      * must remain valid. Mixed-sign edge reads need no extra scratch or exchange.
+     * A measurement obtains this value from ChdrSolver::o1vsOperator(). It then reads the
+     * coefficients of the update and does not derive them a second time.
      */
     struct O1VSOperator {
         AJFourFieldsType::view_type::const_type potential_m;
         Kokkos::Array<material::ScalarFieldConstView, 3> face_m;
         material::ScalarFieldConstView inverseSquare_m;
+        material::ScalarFieldConstView epsilon_m;
         ippl::Vector<double, 3> spacing_m;
-        double inverseAlpha_m;
+        double inverseAlpha_m, alpha_m;
 
         O1VSOperator(const AJFourFieldsType& potential, const material::MaterialOwner& owner,
                      double alpha)
             : potential_m(potential.getView())
             , face_m(material::facePermittivity(owner))
             , inverseSquare_m(owner.derive(material::InverseSquare{}))
+            , epsilon_m(owner.epsilon())
             , spacing_m(owner.mesh().getMeshSpacing())
-            , inverseAlpha_m(1 / alpha) {}
+            , inverseAlpha_m(1 / alpha)
+            , alpha_m(alpha) {}
 
         /// Backward divergence, weighted by face permittivity when requested.
         KOKKOS_INLINE_FUNCTION double divergence(int i, int j, int k, bool weighted) const {
@@ -59,6 +64,21 @@ namespace chdr::solver {
         KOKKOS_INLINE_FUNCTION double inverseTimeDerivativeCoefficient(unsigned c, int i, int j,
                                                                        int k) const {
             return c == 0 ? inverseAlpha_m * inverseSquare_m(i, j, k) : 1 / face_m[c - 1](i, j, k);
+        }
+        /** @brief Return the gauge coefficient \f$\chi=\alpha\varepsilon^2\f$ at the cell center.
+         * @details \f$\chi\f$ is the factor of \f$\partial_t\phi\f$ in the gauge condition
+         * [chew2014generalizedgauge, Eq. (15)] and the coefficient of the second time
+         * derivative of the scalar potential [chew2014generalizedgauge, Eq. (16)]. Its value is
+         * Chew's \f$\chi=\alpha\varepsilon^2\mu\f$ with \f$\mu=1\f$
+         * [chew2014generalizedgauge, Eq. (18)], formed from the stored cell permittivity as
+         * \f$(\alpha\varepsilon)\varepsilon\f$.
+         * inverseTimeDerivativeCoefficient(0, ...) returns the reciprocal by which the update
+         * multiplies. In floating-point arithmetic the two values are not always exact
+         * reciprocals of each other. A measurement therefore calls the one that stands in its
+         * formula.
+         */
+        KOKKOS_INLINE_FUNCTION double chi(int i, int j, int k) const {
+            return alpha_m * epsilon_m(i, j, k) * epsilon_m(i, j, k);
         }
         /** @brief Evaluate \f$(C_h A)_d=D_d^+\gamma-\varepsilon_dD_d^+(g/\chi)\f$.
          * Deduction from Chew's generalized-gauge vector equation (17), with

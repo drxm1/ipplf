@@ -36,6 +36,27 @@ namespace chdr::diagnostics {
                     sum += componentSquares(e[d], b[d], epsilon_m[d](i, j, k));
             }
         };
+
+        /** @brief Refuse a MaterialOwner whose permittivity is not the one that the O1-VS
+         * update of the solver reads.
+         * @details The sum takes \f$\varepsilon_d\f$ from the owner and the fields from the
+         * solver. With another owner it would weight the fields of one material with the
+         * permittivity of another, without notice. The comparison is that of two allocations:
+         * the cell permittivity of the owner and the one that ChdrSolver::o1vsOperator()
+         * holds. It derives no field and calls no MPI function. A solver with the Homogeneous
+         * update or without a material has no such value, and its owner is not examined.
+         * @throws std::invalid_argument If the solver uses O1-VS with another owner.
+         */
+        template <class Base>
+        void requireOwnerOfUpdate(const ChdrSolver<Base>& state,
+                                  const material::MaterialOwner& owner) {
+            if (!state.hasMaterial()
+                || state.formulationParameters().formulation_m != solver::MaterialFormulation::O1VS)
+                return;
+            if (owner.epsilon().data() != state.o1vsOperator(state.A_n).epsilon_m.data())
+                throw std::invalid_argument(
+                    "Aligned field energy requires the MaterialOwner of the solver");
+        }
     }  // namespace alignedEnergyDetail
 
     /** @brief Estimate total electromagnetic energy from the reconstructed staggered fields.
@@ -61,15 +82,19 @@ namespace chdr::diagnostics {
      * asserted to be exactly conserved. MPI reduction counts each owned sample once.
      * @param state A ChdrSolver in the staggered reading with R2, its fields reconstructed for
      * the current state. Every rank of its layout calls this function.
-     * @param owner The solver's MaterialOwner; the function does not check this identity. Its
-     * harmonic face permittivities are derived on the first call (collective) and cached.
+     * @param owner The solver's MaterialOwner. For a solver with the O1-VS update another owner
+     * is refused (alignedEnergyDetail::requireOwnerOfUpdate()). Its harmonic face
+     * permittivities are derived on the first call (collective) and cached.
      * @return \f$W_h\f$, identical on every rank.
+     * @throws std::invalid_argument If the fields are not staggered R2 fields, or if the owner
+     * is not the one of an O1-VS solver.
      */
     template <class Base>
     double alignedFieldEnergy(ChdrSolver<Base>& state, const material::MaterialOwner& owner) {
         if (state.spatialDiscretization() != SpatialDiscretization::Staggered
             || state.ebReconstructionConvention() != EBReconstructionConvention::R2)
             throw std::invalid_argument("Aligned field energy requires staggered R2 fields");
+        alignedEnergyDetail::requireOwnerOfUpdate(state, owner);
         const alignedEnergyDetail::Reduction reduction{state.electricField().getView(),
                                                        state.magneticField().getView(),
                                                        material::facePermittivity(owner)};

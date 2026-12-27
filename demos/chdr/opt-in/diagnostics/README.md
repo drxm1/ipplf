@@ -455,7 +455,7 @@ summands it allocates
 
 ## Potential invariants (`FieldEnergy.h`)
 
-`potentialEnergy(solver, owner)` returns an `EnergyRecord` with the vector invariant \f$W_A\f$
+`potentialEnergy(solver)` returns an `EnergyRecord` with the vector invariant \f$W_A\f$
 (`vector_m`) and the scalar invariant \f$W_\Phi\f$ (`scalar_m`) of the O1-VS update. With \f$a\f$,
 \f$b\f$ the vector parts and \f$\phi\f$, \f$\phi'\f$ the scalar parts of `A_n` and `A_nm1`,
 \f[W_A=\frac{\Delta V}{2}\sum_{\mathrm{owned}}\Bigl[\sum_d\varepsilon_d\Bigl(\frac{a_d-b_d}{\Delta t}\Bigr)^2
@@ -503,10 +503,11 @@ rank, and every rank merges them in increasing rank order, so the record is iden
 rank. Compensation reduces, but does not remove, the dependence on the partition.
 
 `potentialEnergy` throws `std::invalid_argument` unless the solver uses `MaterialFormulation::O1VS`,
-which requires the Standard stencil, the staggered reading and R2. `owner` must be the
-`MaterialOwner` passed to the solver constructor (not checked), and both potential slots need
-valid halos. The O1-VS update derives the face and inverse-square coefficient fields from that
-owner at construction, and the owner caches them; with the same owner the call allocates no field.
+which requires the Standard stencil, the staggered reading and R2. Both potential slots need
+valid halos. The function takes no `MaterialOwner`: the face permittivities, the reciprocal of
+\f$\chi\f$, the cell permittivity of the split into vacuum and dielectric and the mesh spacing
+come from `ChdrSolver::o1vsOperator`, which returns the coefficients that the O1-VS update reads.
+The sums therefore cannot use the coefficients of another material. The call allocates no field.
 It launches one device reduction over owned cells, copies no field to the host and makes one
 `MPI_Allgather`.
 
@@ -539,7 +540,11 @@ Taylor expansion). `Movies.InitialFields` checks \f$W_h\ge W_A\f$ for a TE start
 
 The function throws `std::invalid_argument` unless the solver uses the staggered reading and R2;
 it does not require O1-VS. The fields must be reconstructed for the current state, and `owner`
-must be the solver's material (not checked). The first request of a face-permittivity field from
+must be the solver's material. For a solver with O1-VS the function checks this and throws
+`std::invalid_argument` for another owner: it compares the allocation of the owner's cell
+permittivity with the one that the update holds. A solver with the Homogeneous update or without
+a material has no such allocation, and there the owner is not checked. The first request of a
+face-permittivity field from
 `owner` is collective and allocates it; later requests use the cache. The call launches one
 plain-sum reduction and one `MPI_Allreduce` and returns the same value on every rank. Its
 summation order is not fixed, so the last bits can depend on the decomposition (deduction from
@@ -575,7 +580,7 @@ their measured maxima; `ctest -V` shows them.
 
 | CTest entry | Test file and filter | Main checks |
 |---|---|---|
-| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp`, `InterfaceEnergy.*` | O1-VS dielectric slab, \f$\varepsilon=2.13\f$, random histories, 50 source-free steps: relative drift of \f$W_A\f$ and \f$W_\Phi\f$ at most \f$10^{-12}\f$; against a run on `MPI_COMM_SELF`, bitwise equal histories and energy parts within \f$10^{-14}\f$ of the initial total; decomposition normal and tangential to the slab |
+| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp`, `InterfaceEnergy.*` | O1-VS dielectric slab, \f$\varepsilon=2.13\f$, random histories, 50 source-free steps: relative drift of \f$W_A\f$ and \f$W_\Phi\f$ at most \f$10^{-12}\f$; against a run on `MPI_COMM_SELF`, bitwise equal histories and energy parts within \f$10^{-14}\f$ of the initial total; decomposition normal and tangential to the slab. `alignedFieldEnergy` accepts the `MaterialOwner` of an O1-VS solver, refuses a second owner with the same map without deriving a field of it, and does not examine the owner of a solver without O1-VS |
 | `chdr.diagnostics.monitors` | `test_monitors.cpp`, `ChdrMonitors.*` | Collocated random and Nyquist data, R1, R2 and R2Prime, Standard and NonStandard: magnetic divergence and Faraday at most \f$10^{-12}\f$; a planted E error is detected; exact zeros for zero data; planted continuity values; continuity unavailable after gaps and reloads |
 | `chdr.diagnostics.monitor-records` | `test_monitor_records.cpp`, `ChdrMonitorRecords.*` | Collocated `gauss_m` at most \f$10^{-12}\f$ for each reconstruction and stencil; result unchanged after a live-source overwrite |
 | `chdr.diagnostics.probe` | `test_probe.cpp`, `FourierProbe.*` | Refusals, gate order, FMA phase against an integer reference, Hann weights and sums, collective ownership failure (two ranks only), current channel against the source written before each solve |

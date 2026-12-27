@@ -113,9 +113,8 @@ namespace {
         run.load(input.start_m);
         EXPECT_EQ(unexpectedPotential(run.solver().A_n, run.material()), 0);
         EXPECT_EQ(unexpectedPotential(run.solver().A_nm1, run.material()), 0);
-        const double aligned = diagnostics::alignedFieldEnergy(run.solver(), run.material());
-        const double discrete =
-            diagnostics::potentialEnergy(run.solver(), run.material()).vector_m.total();
+        const double aligned  = diagnostics::alignedFieldEnergy(run.solver(), run.material());
+        const double discrete = diagnostics::potentialEnergy(run.solver()).vector_m.total();
         EXPECT_TRUE(std::isfinite(aligned));
         EXPECT_GT(discrete, 0);
         EXPECT_GE(aligned, discrete * (1 - 1e-12));

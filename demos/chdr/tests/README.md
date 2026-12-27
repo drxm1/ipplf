@@ -179,11 +179,11 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `core/solver/operators` | 23 | 7, 1410 | 104 / 27 |
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
-| `core/solver/formulation` | 2 | 1, 204 | 4 / 4 |
-| `opt-in/diagnostics` | 14 | 9, 2028 | 27 / 27 |
+| `core/solver/formulation` | 2 | 1, 331 | 4 / 4 |
+| `opt-in/diagnostics` | 14 | 9, 2178 | 27 / 27 |
 | `apps/vacuum-wave` | 13 | 13, 2096 | 71 / 71 |
-| `apps/planar-interface` | 5 | 2, 406 | 705 / 8 |
-| `apps/interface-movies` | 3 | 1, 140 | 17 / 17 |
+| `apps/planar-interface` | 5 | 2, 405 | 705 / 8 |
+| `apps/interface-movies` | 3 | 1, 144 | 17 / 17 |
 | `../mesh` | 7 | 2, 714 | 7 / 7 |
 | `1d` | 1 | 1 (in `../1d/`), 199 | 1 / 1 |
 
@@ -521,12 +521,12 @@ Run the short entries with
 
 The executable `test-chdr-formulation` tests the O1-VS material formulation of
 `ChdrSolver`, the update for planar dielectric interfaces in the staggered
-reading. Each entry runs all six tests of the suite `O1VS`. Run it with
+reading. Each entry runs all eight tests of the suite `O1VS`. Run it with
 `ctest --test-dir build -R '^chdr\.solver\.formulation\.' --output-on-failure`.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (213) · `O1VS` (6 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (331) · `O1VS` (8 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. `ChdrSolver::o1vsOperator` gives \f$\chi\f$ and its reciprocal with the bits of the update's expressions for \f$\alpha = 1\f$ and \f$\alpha = 2\f$ and the views of the requested potential level and of the owner's face fields, and it refuses a solver without O1-VS and a potential level on another layout or with a halo of two cells. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
 
 ## `opt-in/diagnostics`: monitors, probe, energy and spectral flux
 
@@ -540,7 +540,7 @@ and compares the two output files. Run them with
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp` (134) · `InterfaceEnergy` (2 tests) | An O1-VS slab (\f$\varepsilon_r=2.13\f$) evolves random histories for 50 solves, split across the slab face and along it: the vector and scalar potential invariants drift by at most `1e-12`, histories are bitwise equal to a one-rank replay, and energy records agree within `1e-14`. | one against two ranks; self-consistency | `unit`, `mpi` | 1.6 |
+| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp` (170) · `InterfaceEnergy` (3 tests) | An O1-VS slab (\f$\varepsilon_r=2.13\f$) evolves random histories for 50 solves, split across the slab face and along it: the vector and scalar potential invariants drift by at most `1e-12`, histories are bitwise equal to a one-rank replay, and energy records agree within `1e-14`. `alignedFieldEnergy` refuses a `MaterialOwner` that is not the one of an O1-VS solver, derives no field of the refused owner, and does not examine the owner of a solver without O1-VS. | one against two ranks; self-consistency; refusal | `unit`, `mpi` | 1.6 |
 | `chdr.diagnostics.monitors.{serial,mpi2}` | `test_monitors.cpp` (252) · `ChdrMonitors` (5 tests) | On rough data with Nyquist content, the normalized divergence and Faraday residuals stay at most `1e-12`, a planted E error is detected, the continuity residual matches a planted value \f$p\f$ (maximum \f$\lvert p\rvert\f$, L2 norm \f$\lvert p\rvert\sqrt{960}\f$, signed cell values) to `1e-12` of its scale, and wrong call order is refused. | exact lattice value (identities); refusal | `unit`, `mpi` | 1.7 / 1.7 |
 | `chdr.diagnostics.monitor-records.{serial,mpi2}` | `test_monitor_records.cpp` (138) · `ChdrMonitorRecords` (3 tests) | The normalized mismatch between the Gauss defect and its discrete formula is at most `1e-12`, and the report keeps this mismatch and the L2 norm of the defect after the live source changes. `gaussDefect` with the retained source gives the defect of the report bit for bit, collocated and staggered (Standard, R2). | exact lattice value; self-consistency | `unit`, `mpi` | 1.7 / 1.6 |
 | `chdr.diagnostics.probe.{serial,mpi2}` | `test_probe.cpp` (284) · `FourierProbe` (6 tests) | `FourierProbe` refuses invalid input, its phase equals an integer reference to `2e-15` at steps near \f$2^{52}\f$, Hann weights match \f$\sin^2(\pi n/N)\f$, (two ranks) an unowned box fails on all ranks, and a current channel after the solve \f$n\f$ holds the source written before this solve, with its time label, to `1e-14` of the term sum. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.7 |
@@ -584,10 +584,10 @@ and the Brewster entry with `ctest --test-dir build -R '^chdr\.interface\.long\.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.interface.normal` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.Normal` | A TE pulse at normal incidence onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and Fresnel to `5e-3`, the invariant drifts by at most `1e-12` and equals Yee's energy at the start. | exact lattice value; continuum analytic (Fresnel) | — | 2.5 |
-| `chdr.interface.normal.mpi2` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.NormalSeam` | The same pulse and checks on two ranks with the rank seam on the material face. | exact lattice value; continuum analytic | `mpi` | 2.3 |
-| `chdr.interface.long.brewster` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.Brewster` | A TM pulse at the Brewster angle onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and \f$\lvert r\rvert\le10^{-2}\f$ against the Fresnel zero. | exact lattice value; continuum analytic | `long` | 522.5 |
-| `chdr.interface.long.oblique-dielectric.mpi2` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.ObliqueDielectricSeam` | A TM pulse from \f$\varepsilon_r=3.4\f$ at 18 degrees on two ranks: verifies that the rank seam lies on the material face, compares lattice reflection and transmission to `1e-11` and Fresnel coefficients to `1e-2`, and bounds the invariant drift by `1e-12`. | exact lattice value; continuum analytic; self-consistency | `long`, `mpi` | 174.7 |
+| `chdr.interface.normal` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.Normal` | A TE pulse at normal incidence onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and Fresnel to `5e-3`, the invariant drifts by at most `1e-12` and equals Yee's energy at the start. | exact lattice value; continuum analytic (Fresnel) | — | 2.5 |
+| `chdr.interface.normal.mpi2` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.NormalSeam` | The same pulse and checks on two ranks with the rank seam on the material face. | exact lattice value; continuum analytic | `mpi` | 2.3 |
+| `chdr.interface.long.brewster` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.Brewster` | A TM pulse at the Brewster angle onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and \f$\lvert r\rvert\le10^{-2}\f$ against the Fresnel zero. | exact lattice value; continuum analytic | `long` | 522.5 |
+| `chdr.interface.long.oblique-dielectric.mpi2` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.ObliqueDielectricSeam` | A TM pulse from \f$\varepsilon_r=3.4\f$ at 18 degrees on two ranks: verifies that the rank seam lies on the material face, compares lattice reflection and transmission to `1e-11` and Fresnel coefficients to `1e-2`, and bounds the invariant drift by `1e-12`. | exact lattice value; continuum analytic; self-consistency | `long`, `mpi` | 174.7 |
 | `chdr.interface.smoke` | `smoke.cmake` | A YAML half-space case gives the expected frames, energy rows and solve count. | smoke | `smoke` | 3.3 |
 
 ## `apps/interface-movies`: the interface-movies program
@@ -599,7 +599,7 @@ load. Run them with
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.interface.movies.unit.{serial,mpi2}` | `test_movie_start.cpp` (140) · `Movies` (4 tests) | All eight starts pass their placement check and misplaced starts throw; with unit face speeds the potential \f$A_n\f$ after 48 steps equals that of the library manager exactly (maximum difference zero); the TE start loads the expected components and the TM histories have weighted divergence below `1e-13`. | self-consistency; regression record (exact numerical equality) | `unit`, `mpi` | 1.9 / 1.7 |
+| `chdr.interface.movies.unit.{serial,mpi2}` | `test_movie_start.cpp` (144) · `Movies` (4 tests) | All eight starts pass their placement check and misplaced starts throw; with unit face speeds the potential \f$A_n\f$ after 48 steps equals that of the library manager exactly (maximum difference zero); the TE start loads the expected components and the TM histories have weighted divergence below `1e-13`. | self-consistency; regression record (exact numerical equality) | `unit`, `mpi` | 1.9 / 1.7 |
 | `chdr.interface.movies.smoke` | `movies-smoke.cmake` (25) | Each of the eight cases runs four steps and writes 2 field frames and an energy row for state 4. | smoke | `smoke` | 13.3 |
 
 ## `../mesh`: the mesh example

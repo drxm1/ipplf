@@ -19,14 +19,19 @@
  * agree within \f$10^{-14}\f$ times the initial one-rank total.
  *
  * CTest: chdr.diagnostics.energy.mpi2 runs NormalSplit and TangentialSplit on two ranks.
- * Each test includes a one-rank replay.
+ * Each test includes a one-rank replay. The entry also runs AlignedEnergyOwnerCheck:
+ * alignedFieldEnergy() accepts the MaterialOwner of an O1-VS solver and refuses another one,
+ * and it does not examine the owner for a solver without O1-VS.
  */
 #include <bit>
 #include <gtest/gtest.h>
+#include <stdexcept>
 
 #include "core/material/PlanarSlab.h"
 #include "core/solver/BoxSetup.h"
+#include "opt-in/diagnostics/AlignedFieldEnergy.h"
 #include "opt-in/diagnostics/FieldEnergy.h"
+#include "tests/core/solver/support/CoreTestSupport.h"
 #include "tests/core/solver/support/RandomFields.h"
 #include "tests/core/solver/support/SerialReference.h"
 
@@ -53,10 +58,10 @@ namespace {
         solver.prepareHistories();
         source = 0;
         State result;
-        result.energy_m.push_back(potentialEnergy(solver, owner));
+        result.energy_m.push_back(potentialEnergy(solver));
         for (int step = 0; step < 50; ++step) {
             solver.solve();
-            result.energy_m.push_back(potentialEnergy(solver, owner));
+            result.energy_m.push_back(potentialEnergy(solver));
         }
         result.current_m  = solver::test::gatherOwned(solver.A_n);
         result.previous_m = solver::test::gatherOwned(solver.A_nm1);
@@ -130,5 +135,36 @@ namespace {
     /// Split along y: the rank seam crosses the slab and the vacuum. Drift at most 1e-12.
     TEST(InterfaceEnergy, TangentialSplit) {
         checkSplit(1);
+    }
+    /** @brief alignedFieldEnergy() accepts the MaterialOwner of an O1-VS solver and refuses
+     * another one. For a solver without O1-VS it does not examine the owner.
+     * @details The second owner has the same map, mesh and layout as the first, so the two
+     * differ only in the identity of their allocations. The refusal derives no face field of
+     * the refused owner. The solver without material (the fixture value 0) and the solver with
+     * the Homogeneous update have no coefficient to compare, so the call returns for any
+     * owner. The fields are zero, so every accepted call returns zero.
+     */
+    TEST(InterfaceEnergy, AlignedEnergyOwnerCheck) {
+        constexpr auto R2 = EBReconstructionConvention::R2;
+        auto fields       = makeBoxFieldContainer({8, 6, 10}, {8, 7.8, 8});
+        initializeFieldStorage(fields);
+        const material::TwoMaterialMap map{material::PlanarSlab{0, 0, 4}, 2.13, 1.0};
+        material::MaterialOwner owner(fields.getMesh(), fields.getFL(), map),
+            other(fields.getMesh(), fields.getFL(), map);
+        {
+            Solver solver(fields.getJ(), fields.getE(), fields.getB(), R2,
+                          SpatialDiscretization::Staggered, owner, {MaterialFormulation::O1VS, 1});
+            fields.getE() = 0;
+            fields.getB() = 0;
+            EXPECT_EQ(alignedFieldEnergy(solver, owner), 0);
+            EXPECT_THROW(alignedFieldEnergy(solver, other), std::invalid_argument);
+            EXPECT_THROW(other.derived<material::HarmonicFace<0>>(), std::out_of_range);
+        }
+        for (double epsilon : {0.0, 2.13}) {
+            auto solver = coreTest::makeTestSolver<StandardSolverPeriodic>(
+                fields.getJ(), fields.getE(), fields.getB(), R2, SpatialDiscretization::Staggered,
+                epsilon);
+            EXPECT_EQ(alignedFieldEnergy(*solver, other), 0);
+        }
     }
 }  // namespace

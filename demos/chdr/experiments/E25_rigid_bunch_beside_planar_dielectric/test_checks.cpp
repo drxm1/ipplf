@@ -274,7 +274,7 @@ namespace {
         checkMaterial(main, interfaceMeshX(plan.case_m.box_m, *plan.gap_m), 2.13);
         const auto sample =
             interfaceSampleCell(fieldPlaces(plan), main.solver().levelContract(), plan.level_m);
-        expectBelow(facePermittivityX(main.material(), sample) - 2 * 2.13 / 3.13, 1e-15,
+        expectBelow(facePermittivityX(main.solver(), sample) - 2 * 2.13 / 3.13, 1e-15,
                     "epsilon_x of the sample of E_x on the interface");
         plan.case_m.control_m = true;
         plan.epsilonR_m       = 1.0;
@@ -625,8 +625,8 @@ namespace {
     }
 
     /// \f$G^n\f$ of the solver's state in every owned cell, in a view with the potential's extents.
-    Kokkos::View<double***> gaugeValues(Solver& solver, const MaterialViews& material) {
-        const auto gauge = gaugeFormula(solver, material);
+    Kokkos::View<double***> gaugeValues(Solver& solver) {
+        const auto gauge = gaugeFormula(solver);
         const auto view  = solver.A_n.getView();
         Kokkos::View<double***> values("E25 test gauge", view.extent(0), view.extent(1),
                                        view.extent(2));
@@ -640,11 +640,10 @@ namespace {
      * E25.meas08 after the solve n, relative to the largest scale of \f$\Gamma^{n-1/2}\f$ there,
      * infinity if a value is not finite.
      */
-    double identityDefect(Solver& solver, const MaterialViews& material,
-                          Kokkos::View<const double***> gaugeBefore) {
-        const auto gauge = gaugeFormula(solver, material);
-        const auto gauss = gaussFormula(solver.electricField(), solver.sourceField(), material);
-        const auto cells = interiorCells(solver.A_n);
+    double identityDefect(Solver& solver, Kokkos::View<const double***> gaugeBefore) {
+        const auto gauge         = gaugeFormula(solver);
+        const auto gauss         = gaussFormula(solver, solver.sourceField());
+        const auto cells         = interiorCells(solver.A_n);
         const double inverseStep = 1.0 / solver.getDt();
         double defect = 0.0, size = 0.0;
         Kokkos::parallel_reduce(
@@ -683,11 +682,9 @@ namespace {
         auto& solver = simulation.solver();
         loadStart(simulation, plan);
         simulation.setSourceSampler(makeAmounts(solver, plan));
-        const auto material = materialViews(simulation.material());
-        const auto before   = gaugeValues(solver, material);
+        const auto before = gaugeValues(solver);
         simulation.advance(1, [](long long, Solver&, const material::MaterialOwner&) {});
-        expectBelow(identityDefect(solver, material, before), 1.0e-10,
-                    "Gamma^(1/2) + (G^1 - G^0)/h_t");
+        expectBelow(identityDefect(solver, before), 1.0e-10, "Gamma^(1/2) + (G^1 - G^0)/h_t");
     }
 }  // namespace
 

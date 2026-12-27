@@ -65,7 +65,6 @@ namespace chdr::diagnostics {
         struct Reduction {
             using value_type = Sums;
             O1VSOperator current_m, previous_m;
-            material::ScalarFieldConstView epsilon_m;
             double dt_m;
             KOKKOS_INLINE_FUNCTION void init(Sums& sums) const { sums = Sums{}; }
             KOKKOS_INLINE_FUNCTION void join(Sums& a, const Sums& b) const { a.merge(b); }
@@ -75,7 +74,7 @@ namespace chdr::diagnostics {
              * cell centres use the cell value. Thus both slab interfaces count as dielectric.
              */
             KOKKOS_INLINE_FUNCTION void operator()(int i, int j, int k, Sums& sums) const {
-                const unsigned region = epsilon_m(i, j, k) == 1 ? 0 : 1;
+                const unsigned region = current_m.epsilon_m(i, j, k) == 1 ? 0 : 1;
                 const auto a = current_m.potential_m, b = previous_m.potential_m;
                 const auto h  = current_m.spacing_m;
                 const auto ca = staggeredCurl(a, i, j, k, h, 1),
@@ -132,28 +131,29 @@ namespace chdr::diagnostics {
     /** @brief Read both leapfrog invariants, their material split, and cancellation scales.
      * @param solver A ChdrSolver with the O1-VS formulation, both potential slots loaded and
      * their halos valid. Every rank of its layout calls this function.
-     * @param owner The MaterialOwner that was passed to the solver constructor. The function
-     * does not check this identity; another owner gives sums with other coefficients.
      * @return The two invariants with their vacuum/dielectric split, their cancellation scales
      * and their time labels, identical on every rank.
-     * @details No fields are copied to host: only twelve compensated reduction
+     * @details The face permittivities, the reciprocal of \f$\chi\f$, the cell permittivity of
+     * the split into vacuum and dielectric and the mesh spacing all come from the solver
+     * (ChdrSolver::o1vsOperator()), so the sums use the coefficients of the update.
+     * No fields are copied to host: only twelve compensated reduction
      * scalars cross MPI. Region membership follows the cell-centre, face and edge rule in
      * Reduction. A positive initial total is required before forming relative drift; an
      * identically zero scalar invariant is reported without normalization.
      */
     template <class Base>
-    EnergyRecord potentialEnergy(const ChdrSolver<Base>& solver,
-                                 const material::MaterialOwner& owner) {
-        if (solver.formulationParameters().formulation_m != MaterialFormulation::O1VS)
+    EnergyRecord potentialEnergy(const ChdrSolver<Base>& solver) {
+        if (!solver.hasMaterial()
+            || solver.formulationParameters().formulation_m != MaterialFormulation::O1VS)
             throw std::invalid_argument("Potential energy requires the O1-VS formulation");
-        const double alpha = solver.formulationParameters().alpha_m, dt = solver.getDt();
-        const energyDetail::Reduction reducer{
-            {solver.A_n, owner, alpha}, {solver.A_nm1, owner, alpha}, owner.epsilon(), dt};
+        const double dt = solver.getDt();
+        const energyDetail::Reduction reducer{solver.o1vsOperator(solver.A_n),
+                                              solver.o1vsOperator(solver.A_nm1), dt};
         energyDetail::Sums local;
         Kokkos::parallel_reduce("O1-VS potential energy", solver.A_n.getFieldRangePolicy(), reducer,
                                 local);
-        const auto sum      = energyDetail::combine(local, owner.layout().comm);
-        const auto h        = owner.mesh().getMeshSpacing();
+        const auto sum      = energyDetail::combine(local, solver.A_n.getLayout().comm);
+        const auto h        = reducer.current_m.spacing_m;
         const double factor = 0.5 * h[0] * h[1] * h[2], time = solver.completedSolves() * dt;
         return {{factor * sum.value(0), factor * sum.value(1), factor * sum.value(4)},
                 {factor * sum.value(2), factor * sum.value(3), factor * sum.value(5)},

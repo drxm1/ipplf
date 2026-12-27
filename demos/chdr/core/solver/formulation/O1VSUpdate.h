@@ -32,8 +32,7 @@ namespace chdr::solver {
          * no arithmetic is added to the inherited vacuum expression.
          */
         void advance(MaterialStepContext& context) override {
-            auto op           = operator_m;
-            op.potential_m    = context.current().getView();
+            const auto op     = operatorAt(context.current());
             const auto source = context.source().getView(), output = effective_m.getView();
             const auto& layout = context.current().getLayout();
             const auto first   = layout.getLocalNDIndex().first();
@@ -66,6 +65,19 @@ namespace chdr::solver {
          */
         double maxStableTimeStep(const ippl::Vector<double, 3>& spacing) const override {
             return chdr::solver::maxStableTimeStep(spacing, Stencil::Standard);
+        }
+        /** @brief Read the coefficients of this update at one potential level.
+         * @param level A potential field on the mesh and layout of this update. Its halos must
+         * be valid wherever the caller evaluates an expression that reads neighbours.
+         * @details advance() evaluates its effective source with this value, and
+         * ChdrSolver::o1vsOperator() gives the same value to a measurement. The face
+         * permittivities, \f$\chi\f$ and its reciprocal of a residual or an energy are
+         * therefore those of the update. The value copies view handles and no field data.
+         */
+        O1VSOperator operatorAt(const AJFourFieldsType& level) const {
+            auto op        = operator_m;
+            op.potential_m = level.getView();
+            return op;
         }
         /// Centred component Laplacian [fallahi2020mithra20fullwavesimulation, section 3.1.2].
         KOKKOS_INLINE_FUNCTION static double laplacian(const O1VSOperator& op, unsigned c, int i,

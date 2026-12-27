@@ -38,6 +38,7 @@
 #include "core/base/SpatialDimension.h"
 #include "core/solver/formulation/MaterialFormulation.h"
 #include "core/solver/formulation/MaterialStepContext.h"
+#include "core/solver/formulation/O1VSUpdate.h"
 #include "core/solver/operators/Operators.h"
 #include "core/solver/operators/Reconstruction.h"
 #include "core/solver/operators/StaggeredReconstruction.h"
@@ -424,6 +425,32 @@ namespace chdr::solver {
                        : "Vacuum";
         }
 
+        /** @brief Read the coefficients of the O1-VS equations that this solver evolves, at
+         * one potential level.
+         * @param level A_n, A_nm1 or another potential field on the mesh and layout of this
+         * solver. Its halos must be valid wherever the caller evaluates an expression that
+         * reads neighbours.
+         * @return The face permittivities \f$\varepsilon_d\f$, the cell permittivity, the gauge
+         * coefficient \f$\chi\f$ and its reciprocal, as O1VSUpdate::advance() reads them.
+         * @details A residual or an energy that uses this value measures the evolved
+         * equations. A measurement that derives its coefficients from a MaterialOwner and the
+         * gauge parameter a second time can differ from the update without notice. The value
+         * holds view handles and no copy of the data. Its potential view reads the storage of
+         * the given level. For A_n and A_nm1 every solve() overwrites the values and
+         * initialize() sets them to zero. The returned view is therefore not a record of one
+         * time level. A caller obtains the value for the level that it needs at the time of the
+         * measurement.
+         * @throws IpplException If this solver has no O1-VS update, or if the level has
+         * another mesh, layout or halo width.
+         */
+        O1VSOperator o1vsOperator(const AJFourFieldsType& level) const {
+            const auto* update = dynamic_cast<const O1VSUpdate*>(update_m.get());
+            if (!update)
+                throw IpplException("ChdrSolver::o1vsOperator", "Requires the O1-VS formulation");
+            requireMatching(level);
+            return update->operatorAt(level);
+        }
+
         /** @brief Interpret an integer solve/source index through the shared label table.
          * @param quantity Output, potential or source channel whose label is requested.
          * @param completed Completed-solve count for outputs; source index for inputs.
@@ -651,11 +678,14 @@ namespace chdr::solver {
                     if (domains(rank)[d].length() < 2)
                         throw std::runtime_error("ChdrSolver requires two owned cells per axis");
         }
-        void requireMatching(const EMFieldsType& field) {
+        /// Require the halo width, the mesh and the layout of the source field. This serves the
+        /// output field of computeRawMagneticField() and the potential level of o1vsOperator().
+        template <class FieldType>
+        void requireMatching(const FieldType& field) const {
             requireHalo(field);
-            if (&field.getLayout() != &sourceField().getLayout()
-                || &field.get_mesh() != &sourceField().get_mesh())
-                throw IpplException("ChdrSolver", "Output must share the source mesh and layout");
+            if (&field.getLayout() != &this->JN_mp->getLayout()
+                || &field.get_mesh() != &this->JN_mp->get_mesh())
+                throw IpplException("ChdrSolver", "Field must share the source mesh and layout");
         }
         /// Inspect field metadata only; potential, source and E/B storage are all accepted.
         template <class FieldType>
