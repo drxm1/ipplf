@@ -6,6 +6,7 @@
 
 #include "core/material/CoupledAction.h"
 #include "core/material/O1VSCoefficients.h"
+#include "core/solver/formulation/StabilityBounds.h"
 
 namespace chdr::solver {
     namespace detail {
@@ -183,10 +184,8 @@ namespace chdr::solver {
 
     private:
         static Kokkos::Array<double, 3> weights(const material::MaterialOwner& owner) {
-            const auto h  = owner.mesh().getMeshSpacing();
-            double kappa2 = 0;
-            for (unsigned d = 0; d < 3; ++d)
-                kappa2 += 4 / (h[d] * h[d]);
+            const auto h        = owner.mesh().getMeshSpacing();
+            const double kappa2 = standardStiffnessScale(h);
             Kokkos::Array<double, 3> weight;
             for (unsigned d = 0; d < 3; ++d)
                 weight[d] = std::sqrt(2 / kappa2) / h[d];
@@ -196,4 +195,5 @@ namespace chdr::solver {
         material::ScalarFieldConstView epsilon_m;
         material::FaceField::view_type sums_m;
     };
+    static_assert(CellValue<CoupledStiffnessBound>);
 }  // namespace chdr::solver

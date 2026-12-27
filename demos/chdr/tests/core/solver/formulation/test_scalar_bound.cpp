@@ -24,7 +24,8 @@
 #include <vector>
 
 #include "core/solver/formulation/CoupledStiffnessBound.h"
-#include "core/solver/formulation/O1VSUpdate.h"
+#include "core/solver/formulation/ScalarStiffnessBound.h"
+#include "core/solver/formulation/StabilityBounds.h"
 #include "tests/core/material/CoupledProblem.h"
 #include "tests/core/material/OwnerOracles.h"
 
@@ -35,8 +36,7 @@ namespace {
     using solver::CellValue;
     using solver::CoupledStiffnessBound;
     using solver::ScalarStiffnessBound;
-    static_assert(CellValue<CoupledStiffnessBound>);
-    static_assert(CellValue<ScalarStiffnessBound>);
+
     /// \f$\kappa^2=4\sum_dh_d^{-2}\f$ of the grid.
     constexpr double KAPPA2 = 336;
     using Faces             = Kokkos::Array<ScalarFieldConstView, 3>;

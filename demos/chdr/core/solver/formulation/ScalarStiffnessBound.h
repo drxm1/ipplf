@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "core/material/O1VSCoefficients.h"
+#include "core/solver/formulation/StabilityBounds.h"
 
 namespace chdr::solver {
     /** @brief Evaluate a diagonal majorant of the scalar stiffness in one cell.
@@ -41,10 +42,8 @@ namespace chdr::solver {
                              const Kokkos::Array<material::ScalarFieldConstView, 3>& face)
             : epsilon_m(owner.epsilon())
             , face_m(face) {
-            const auto h  = owner.mesh().getMeshSpacing();
-            double kappa2 = 0;
-            for (unsigned d = 0; d < 3; ++d)
-                kappa2 += 4 / (h[d] * h[d]);
+            const auto h        = owner.mesh().getMeshSpacing();
+            const double kappa2 = standardStiffnessScale(h);
             for (unsigned d = 0; d < 3; ++d)
                 weight_m[d] = 2 / (kappa2 * h[d] * h[d]);
         }
@@ -68,4 +67,5 @@ namespace chdr::solver {
         Kokkos::Array<material::ScalarFieldConstView, 3> face_m;
         Kokkos::Array<double, 3> weight_m;
     };
+    static_assert(CellValue<ScalarStiffnessBound>);
 }  // namespace chdr::solver

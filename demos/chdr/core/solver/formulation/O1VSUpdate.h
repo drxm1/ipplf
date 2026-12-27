@@ -5,33 +5,10 @@
 #include "core/solver/formulation/MaterialStepContext.h"
 #include "core/solver/formulation/O1VSOperator.h"
 #include "core/solver/formulation/ScalarStiffnessBound.h"
+#include "core/solver/formulation/StabilityBounds.h"
 #include "core/solver/operators/Operators.h"
 
 namespace chdr::solver {
-    /// A device functor that gives one value for the owned cell with local indices (i, j, k).
-    template <class T>
-    concept CellValue = requires(const T& value, int i) {
-        { value(i, i, i) } -> std::convertible_to<double>;
-    };
-
-    namespace detail {
-        /** @brief Reduce the largest value of a cell quantity that must be positive and finite.
-         * @details A value that is not positive and finite enters the maximum as infinity. A
-         * maximum would lose a NaN otherwise. The kernel holds its own constant: device code
-         * cannot refer to the variable Kokkos::Experimental::infinity_v itself.
-         */
-        template <CellValue Value>
-        struct LargestPositive {
-            Value value_m;
-            KOKKOS_INLINE_FUNCTION void operator()(int i, int j, int k, double& largest) const {
-                constexpr double infinity = Kokkos::Experimental::infinity_v<double>;
-                const double value        = value_m(i, j, k);
-                const bool valid          = value > 0 && Kokkos::isfinite(value);
-                largest                   = Kokkos::max(largest, valid ? value : infinity);
-            }
-        };
-    }  // namespace detail
-
     /** @brief \f$d_{\mathbf i}/\chi_{\mathbf i}\f$ for a majorant d of the scalar stiffness, with
      * \f$\chi\f$ as O1VSUpdate evolves it.
      * @details \f$\chi\f$ is positive and finite for every owner that validateMaterialUpdate()
@@ -86,27 +63,6 @@ namespace chdr::solver {
         }
     };
     static_assert(CellValue<Reciprocal>);
-
-    /** @brief Largest value of a cell quantity over the owned cells of all ranks.
-     * @param level A field on the mesh and layout of the quantity. It supplies the cell range
-     * and the communicator. No value of it is read.
-     * @details Collective. One device reduction and one MPI reduction.
-     * @throws IpplException On every rank, if the quantity is not positive and finite in a cell
-     * of any rank, or if no rank has an owned cell. A stability bound from such a value would
-     * be no bound.
-     */
-    template <CellValue Value>
-    double largestPositive(const AJFourFieldsType& level, const Value& value) {
-        double largest = 0;
-        Kokkos::parallel_reduce("Largest positive cell value", level.getFieldRangePolicy(),
-                                detail::LargestPositive<Value>{value},
-                                Kokkos::Max<double>(largest));
-        MPI_Allreduce(MPI_IN_PLACE, &largest, 1, MPI_DOUBLE, MPI_MAX, level.getLayout().comm);
-        if (!(largest > 0 && std::isfinite(largest)))
-            throw IpplException("O1VSUpdate",
-                                "A stability bound of the material law is not positive and finite");
-        return largest;
-    }
 
     /** @brief Add variable-material terms before the physical-time Standard step.
      * @details For each component, let m be the reciprocal of the coefficient of its
