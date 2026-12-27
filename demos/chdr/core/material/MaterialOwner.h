@@ -386,6 +386,18 @@ namespace chdr::material {
         ScalarFieldConstView derive(const Rule& rule) const {
             if (cache_m.count(Rule::Name))
                 return derived<Rule>();
+            cache_m.emplace(Rule::Name, CacheEntry{typeid(Rule), evaluate(rule)});
+            return derived<Rule>();
+        }
+
+        /** @brief Evaluate a coefficient rule into a new field, without the cache.
+         * @details The rule runs on owned cells. Then the ghosts are synchronized and the lower
+         * boundary face is corrected, as described for derive(). The caller owns the field and
+         * may change it. This is for setup code that builds another field from a rule. A
+         * consumer of a coefficient calls derive(). Collective.
+         */
+        template <class Rule>
+        std::unique_ptr<ScalarField> evaluate(const Rule& rule) const {
             auto field        = std::make_unique<ScalarField>(mesh(), layout());
             const auto output = field->getView();
             const auto input  = epsilon();
@@ -394,8 +406,7 @@ namespace chdr::material {
                 KOKKOS_LAMBDA(int i, int j, int k) { output(i, j, k) = rule(input, i, j, k); });
             detail::synchronize(*field);
             fixLowerFace(*field, rule);
-            cache_m.emplace(Rule::Name, CacheEntry{typeid(Rule), std::move(field)});
-            return derived<Rule>();
+            return field;
         }
 
         /** @brief Retrieve an already cached coefficient without communication or allocation.

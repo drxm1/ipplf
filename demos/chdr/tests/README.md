@@ -27,8 +27,8 @@ mesh entries `chdr.mesh.mpi2` and `chdr.mesh.brick.mpi2` use two threads per
 rank and declare four processors).
 CTest counts the declared processors of each entry against `--parallel`.
 
-The full configuration with MPI registers 223 enabled entries outside `experiments/`.
-The fast selection includes 174 of them.
+The full configuration with MPI registers 225 enabled entries outside `experiments/`.
+The fast selection includes 176 of them.
 All 215 entries registered on 2026-11-03 passed in that day's full run, with
 `--parallel 16`, in 703.94 s of wall time on a 16-core AMD Ryzen 9 9950X3D
 (RelWithDebInfo, GCC 15.3, Open MPI 5.0.10, Kokkos 5.2.2). The timing columns
@@ -171,7 +171,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 |---|---|---|---|
 | `src/FieldLayout` | 2 | 1, 215 | 3 / 3 |
 | `src/MaxwellSolvers` | 12 | 14, 1934 | 33 / 33 |
-| `core/material` | 8 | 7, 787 | 10 / 10 |
+| `core/material` | 10 | 9, 1120 | 10 / 10 |
 | `core/simulation` | 2 | 1, 218 | 3 / 3 |
 | `core/source` | 2 | 1, 151 | 3 / 3 |
 | `core/input` | 2 | 2, 438 | 14 / 14 |
@@ -179,7 +179,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `core/solver/operators` | 23 | 7, 1484 | 104 / 27 |
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
-| `core/solver/formulation` | 2 | 1, 331 | 4 / 4 |
+| `core/solver/formulation` | 2 | 2, 510 | 4 / 4 |
 | `opt-in/diagnostics` | 14 | 9, 2178 | 27 / 27 |
 | `apps/vacuum-wave` | 13 | 13, 2096 | 71 / 71 |
 | `apps/planar-interface` | 5 | 2, 405 | 705 / 8 |
@@ -247,6 +247,7 @@ use the split along x only. Run the tests with
 | `chdr.material.Halo.{serial,mpi2}` | `test_halo.cpp` (78) · `MaterialHalo` (3 tests) | With a distinct integer per cell, no allocated cell (faces, edges, corners, rank seams) differs from its source cell, for periodic, open and the 6 mixed axis patterns. | exact lattice value | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.material.Derived.{serial,mpi2}` | `test_derived.cpp` (96) · `MaterialDerived` (2 tests) | Every allocated cell of \f$Q=\varepsilon^{-2}\f$ and of the three harmonic face fields is bitwise equal to its closed form; the cache returns the same storage and refuses use before `derive`. | exact lattice value; self-consistency (cache, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.material.Reconstruction.{serial,mpi2}` | `test_reconstruction.cpp` (291) · `MaterialReconstruction` (8 tests) | In a rectangular cell, a shifted plane cuts a slab and an oblique plane cuts off a tetrahedron. Check their fractions, normals and offsets. An aligned plane and a graded profile need no plane fit. A sheet with opposite interfaces and a junction of three media are flagged. Check the plane fractions also for vanishing projected widths. On each split axis check all slab indices at rank seams, including intersections of open and periodic boundaries. Check the counts, occupancy, extrema and flags for a layer missed by every center, a smooth profile and a sheet with two cuts. A bad sample or a disagreement of the two samplers stops setup on every rank. | exact geometry, refusal | `unit`, `mpi` | — |
+| `chdr.material.ProjectedFaces.{serial,mpi2}` | `test_projected_faces.cpp` (220), `InterfaceMaps.h` (106) · `MaterialProjectedFaces` (5 tests) | The projected face permittivity of cut cells on rectangular cells. Without a cut cell every allocated cell has the bits of the harmonic face permittivity. For a slab with both sides inside a cell, normal to each axis in turn, it equals the arithmetic mean over the cell face and the inverse mean over the link to `1e-10`. The formula for one cell face gives plain fractions to `1e-14`, for tilted and for opposite normals and with one or both cells cut. For a tilted slab and an ellipsoid every allocated cell equals an evaluation from the global index to `1e-10`, for periodic, open and mixed grids and each split axis, with the three outer layers of an open axis uncut. | closed form; evaluation without a field | `unit`, `mpi` | — |
 
 ## `core/simulation`: simulation manager
 
@@ -522,12 +523,14 @@ Run the short entries with
 
 The executable `test-chdr-formulation` tests the O1-VS material formulation of
 `ChdrSolver`, the update for planar dielectric interfaces in the staggered
-reading. Each entry runs all eight tests of the suite `O1VS`. Run it with
+reading. Each entry runs all tests of the suites `O1VS` and `ScalarStiffnessBound`,
+which have the two rows below. Run it with
 `ctest --test-dir build -R '^chdr\.solver\.formulation\.' --output-on-failure`.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (331) · `O1VS` (8 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. `ChdrSolver::o1vsOperator` gives \f$\chi\f$ and its reciprocal with the bits of the update's expressions for \f$\alpha = 1\f$ and \f$\alpha = 2\f$ and the views of the requested potential level and of the owner's face fields, and it refuses a solver without O1-VS and a potential level on another layout or with a halo of two cells. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (332) · `O1VS` (8 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. `ChdrSolver::o1vsOperator` gives \f$\chi\f$ and its reciprocal with the bits of the update's expressions for \f$\alpha = 1\f$ and \f$\alpha = 2\f$ and the views of the requested potential level and of the owner's face fields, and it refuses a solver without O1-VS and a potential level on another layout or with a halo of two cells. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_scalar_bound.cpp` (178) · `ScalarStiffnessBound` (3 tests) | The cellwise bound \f$d\f$ of the scalar stiffness with the projected face permittivity. \f$\phi^TG^TMG\phi\le\kappa^2\sum_{\mathbf i}d_{\mathbf i}\phi_{\mathbf i}^2\f$ for random vectors on three maps with cut cells, and equality to `1e-13` for the harmonic face permittivity and \f$\phi=(-1)^{i+j+k}/\varepsilon\f$. The values of \f$d\f$ in every cell agree with their closed form to `1e-10` for a slab with both sides inside a cell. \f$d\f$ has the bits of \f$\varepsilon\f$ in every cell of a map without a cut cell and in the two outermost layers of an open grid. | closed form; inequality | `formulation`, `unit`, `mpi` | — |
 
 ## `opt-in/diagnostics`: monitors, probe, energy and spectral flux
 

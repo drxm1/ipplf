@@ -1,5 +1,6 @@
 include(AddIpplTest)
-add_ippl_test(test-chdr-formulation COMPILE_ONLY SOURCES test_o1vs_regression.cpp)
+add_ippl_test(test-chdr-formulation COMPILE_ONLY SOURCES test_o1vs_regression.cpp
+              test_scalar_bound.cpp)
 target_link_libraries(test-chdr-formulation PRIVATE chdr-core chdr-diagnostics chdr-testing)
 target_compile_options(test-chdr-formulation PRIVATE -UNDEBUG)
 add_test(NAME chdr.solver.formulation.o1vs.serial COMMAND test-chdr-formulation)

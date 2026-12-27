@@ -3,9 +3,12 @@
  * @details makeGrid() builds the 12 by 14 by 16 grid with spacing (0.125, 0.25, 0.5) and
  * origin (-0.5, 1, 2), split along one chosen axis. IndexMap supplies three deterministic maps.
  * mismatches() counts, over all ranks, the allocated cells whose bits differ from an expected
- * value. test_owner.cpp, test_halo.cpp and test_derived.cpp use these helpers.
+ * value, or whose value differs from it by more than a tolerance. The tests of this directory
+ * and formulation/test_scalar_bound.cpp use these helpers.
  */
 #pragma once
+#include <cmath>
+
 #include "FELFieldContainer.hpp"
 #include "core/material/MaterialOwner.h"
 
@@ -52,10 +55,12 @@ namespace chdr::material::test {
 
     /** @brief Check every allocated cell on the host against an independently supplied value.
      * @details Expected takes the unwrapped global index; the oracle chooses its
-     * source cell. Return one rank-global count so all ranks observe test failures.
+     * source cell. The default tolerance zero compares the bits. Return one rank-global count so
+     * all ranks observe test failures.
      */
     template <class Expected>
-    std::uint64_t mismatches(ScalarFieldConstView view, Layout& layout, Expected expected) {
+    std::uint64_t mismatches(ScalarFieldConstView view, Layout& layout, Expected expected,
+                             double tolerance = 0) {
         const auto host      = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), view);
         const auto local     = layout.getLocalNDIndex();
         std::uint64_t errors = 0;
@@ -64,8 +69,10 @@ namespace chdr::material::test {
                 for (int k = 0; k < int(view.extent(2)); ++k) {
                     const CellIndex global(i + local[0].first() - 1, j + local[1].first() - 1,
                                            k + local[2].first() - 1);
-                    errors += Kokkos::bit_cast<std::uint64_t>(host(i, j, k))
-                              != Kokkos::bit_cast<std::uint64_t>(expected(global));
+                    const double value = host(i, j, k), reference = expected(global);
+                    errors += tolerance > 0 ? !(std::abs(value - reference) <= tolerance)
+                                            : Kokkos::bit_cast<std::uint64_t>(value)
+                                                  != Kokkos::bit_cast<std::uint64_t>(reference);
                 }
         MPI_Allreduce(MPI_IN_PLACE, &errors, 1, MPI_UINT64_T, MPI_SUM, layout.comm);
         return errors;
