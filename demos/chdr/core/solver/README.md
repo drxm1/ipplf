@@ -306,6 +306,23 @@ returned by `ChdrSolver`. `solve()` allocates no diagnostic storage; the
 residual monitors, the Fourier probe and the field energies are separate
 objects and functions (`opt-in/diagnostics/README.md`).
 
+## Effective source with a coupled permittivity matrix
+
+Only the formulation tests call `CoupledEffectiveSource`.
+`formulation/CoupledEffectiveSource.h` gives the terms of the O1-VS source
+that remain after the update with the diagonal B of the factorization.
+It forms the differences between the full and the diagonal products on the
+positive cell faces that belong to at least one factor. The divergence and
+gradient then act on the entire interior. Their values can be nonzero on a
+cell face without a factor. A component to which every term contributes zero
+keeps its bits.
+
+The three products reuse one field of three components and one double per
+active cell face of this rank. The field exchanges its halo eleven times per
+step. Each product needs three exchanges for the factors. The two forward
+products each need one more before the divergence. Every rank of a coupled
+law participates, including a rank without an active cell face.
+
 ## Time step
 
 Without a setter call the inherited time step is retained. The checked

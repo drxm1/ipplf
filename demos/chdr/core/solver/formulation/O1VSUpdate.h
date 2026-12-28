@@ -115,7 +115,7 @@ namespace chdr::solver {
                     for (unsigned c = 0; c < 4; ++c) {
                         const double m = op.inverseTimeDerivativeCoefficient(c, i, j, k);
                         const double correction =
-                            (m - 1) * laplacian(op, c, i, j, k)
+                            (m - 1) * op.laplacian(c, i, j, k)
                             + m
                                   * (c == 0 ? op.scalarCorrection(i, j, k)
                                             : -op.curlCorrection(c - 1, i, j, k));
@@ -222,20 +222,6 @@ namespace chdr::solver {
             auto op        = operator_m;
             op.potential_m = level.getView();
             return op;
-        }
-        /// Centred component Laplacian [fallahi2020mithra20fullwavesimulation, section 3.1.2].
-        KOKKOS_INLINE_FUNCTION static double laplacian(const O1VSOperator& op, unsigned c, int i,
-                                                       int j, int k) {
-            double result = 0;
-            for (unsigned d = 0; d < 3; ++d) {
-                material::CellIndex p(i, j, k), m(i, j, k);
-                ++p[d];
-                --m[d];
-                result += (op.potential_m(p[0], p[1], p[2])[c] - 2 * op.potential_m(i, j, k)[c]
-                           + op.potential_m(m[0], m[1], m[2])[c])
-                          / (op.spacing_m[d] * op.spacing_m[d]);
-            }
-            return result;
         }
 
     private:

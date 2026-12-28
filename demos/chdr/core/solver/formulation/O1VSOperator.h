@@ -121,6 +121,19 @@ namespace chdr::solver {
         KOKKOS_INLINE_FUNCTION double gamma(int i, int j, int k) const {
             return divergence(i, j, k, false);
         }
+        /// Centered component Laplacian [fallahi2020mithra20fullwavesimulation, section 3.1.2].
+        KOKKOS_INLINE_FUNCTION double laplacian(unsigned c, int i, int j, int k) const {
+            double result = 0;
+            for (unsigned d = 0; d < 3; ++d) {
+                material::CellIndex p(i, j, k), m(i, j, k);
+                ++p[d];
+                --m[d];
+                result += (potential_m(p[0], p[1], p[2])[c] - 2 * potential_m(i, j, k)[c]
+                           + potential_m(m[0], m[1], m[2])[c])
+                          / (spacing_m[d] * spacing_m[d]);
+            }
+            return result;
+        }
         /** @brief Return the reciprocal of the coefficient of the second time derivative.
          * @details In Chew's equations this coefficient is \f$\chi\f$ for the scalar
          * potential and \f$\varepsilon\f$ for the vector potential

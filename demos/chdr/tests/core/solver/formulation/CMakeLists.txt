@@ -6,6 +6,7 @@ add_ippl_test(
   test_o1vs_regression.cpp
   test_scalar_bound.cpp
   test_transverse_bound.cpp
+  test_coupled_source.cpp
   test_smoothing.cpp
   test_smoothing_residuals.cpp
   test_plate_stack.cpp)
