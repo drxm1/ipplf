@@ -496,9 +496,13 @@ its drift record.
 
 Each `EnergyParts` splits its sum into `vacuum_m` and `dielectric_m`; `total()` adds them. A term
 at the scalar position is dielectric when its cell permittivity differs from one, a face term
-when \f$\varepsilon_d\ne1\f$, and an edge term when any of the four adjoining cells is
-dielectric; both interfaces of a dielectric slab therefore count as dielectric. `absolute_m` sums
-the magnitudes of the elementary terms: a cancellation scale, not an energy.
+when \f$\varepsilon_d\ne1\f$, and an edge term when the face permittivity differs from one on
+one of the four cell faces that contain the edge (`energyDetail::edgeCountsAsDielectric()`).
+For the harmonic face permittivity this holds exactly if one of the four adjoining cells is
+dielectric, apart from rounding, so both interfaces of a dielectric slab count as dielectric.
+With the treatment `Diagonal` the face permittivity beside a cut cell can differ from one on a
+single cell face. `absolute_m` sums the magnitudes of the elementary terms: a cancellation
+scale, not an energy.
 
 The rounding-error bound of a plain sum grows with the number of terms times the sum of their
 magnitudes [jeannerod2013ImprovedErrorBounds, section 1, Eq. (1.5)]; for many cells it can exceed
@@ -626,9 +630,8 @@ and dielectric is a convention that the totals do not depend on. A cell term fol
 permittivity at the cell center and a face term the diagonal, \f$B_d\ne1\f$, so a cell face of
 a cut cell with \f$B_d=1\f$ counts as vacuum. An edge term is dielectric when the diagonal
 differs from one on one of the four cell faces that contain the edge
-(`energyDetail::edgeCountsAsDielectric()`). `energyDetail::Reduction` reads three of them, which
-reach the four cells at the edge. The diagonal of a cut cell can differ from one on the fourth
-cell face alone.
+(`energyDetail::edgeCountsAsDielectric()`). `energyDetail::Reduction` applies the same function
+to its face permittivity, so a law without a factor has the same split in both reductions.
 
 `alignedEnergyDetail::coupledSum()` of `AlignedFieldEnergy.h` returns
 \f$\sum_d(E_d(ME)_d+\overline B_d^{\,2})\f$ over the owned cells of all ranks, with the
@@ -662,7 +665,7 @@ their measured maxima; `ctest -V` shows them.
 | CTest entry | Test file and filter | Main checks |
 |---|---|---|
 | `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp`, `InterfaceEnergy.*` | O1-VS dielectric slab, \f$\varepsilon=2.13\f$, random histories, 50 source-free steps: relative drift of \f$W_A\f$ and \f$W_\Phi\f$ at most \f$10^{-12}\f$; against a run on `MPI_COMM_SELF`, bitwise equal histories and energy parts within \f$10^{-14}\f$ of the initial total; decomposition normal and tangential to the slab. `alignedFieldEnergy` accepts the `MaterialOwner` of an O1-VS solver, refuses a second owner with the same map without deriving a field of it, and does not examine the owner of a solver without O1-VS |
-| `chdr.diagnostics.coupled-measurements` | `test_coupled_measurements.cpp`, `CoupledMeasurements.*` | Coupled permittivity matrices of a tilted slab, an ellipsoid and a shifted slab in a periodic box and of a tilted slab in a box with an open z axis, on rectangular cells, with each split axis and, for these four, a stored gauge coefficient that changes from cell to cell. For \f$E=M^{-1}\mathcal D\f$ and \f$\rho=D^-\mathcal D\f$ of a random \f$\mathcal D\f$ the residual of Gauss's law is at most \f$10^{-12}\f$ of its largest scale, and so is the gauge residual for \f$A=M^{-1}\mathcal D\f$ with the scalar potential that the gauge demands; a value added to the charge of one cell is the largest residual, with a negative sign; the scale of each residual equals its definition to \f$10^{-13}\f$. The vacuum and the dielectric part of both invariants of `coupledSums()` and its two sums of magnitudes equal the sums that the test forms from the definition of the regions, to \f$10^{-12}\f$ of the magnitude sums, and `coupledSum()` equals its two inner products for fields that are not zero in the ghosts. For a matrix without a factor in a box with three open axes, with the uniform gauge coefficient and potentials that are not zero in the ghosts beyond the boundary, the product of `potentialProduct()` has the bits of \f$B_da_d\f$ in every allocated cell, the six sums equal those of `energyDetail::Reduction`, and the gauge residual equals the pointwise formula and `solver::staggeredDivergence()` its definition, with its sign, in every owned cell. On two ranks with the split along x the factors of the shifted slab lie on one rank |
+| `chdr.diagnostics.coupled-measurements` | `test_coupled_measurements.cpp`, `CoupledMeasurements.*` | Coupled permittivity matrices of a tilted slab, an ellipsoid and a shifted slab in a periodic box and of a tilted slab in a box with an open z axis, on rectangular cells, with each split axis and, for these four, a stored gauge coefficient that changes from cell to cell. For \f$E=M^{-1}\mathcal D\f$ and \f$\rho=D^-\mathcal D\f$ of a random \f$\mathcal D\f$ the residual of Gauss's law is at most \f$10^{-12}\f$ of its largest scale, and so is the gauge residual for \f$A=M^{-1}\mathcal D\f$ with the scalar potential that the gauge demands; a value added to the charge of one cell is the largest residual, with a negative sign; the scale of each residual equals its definition to \f$10^{-13}\f$. The vacuum and the dielectric part of both invariants of `coupledSums()` and its two sums of magnitudes equal the sums that the test forms from the definition of the regions, to \f$10^{-12}\f$ of the magnitude sums, and `coupledSum()` equals its two inner products for fields that are not zero in the ghosts. For a matrix without a factor in a box with three open axes, with the uniform gauge coefficient and potentials that are not zero in the ghosts beyond the boundary, the product of `potentialProduct()` has the bits of \f$B_da_d\f$ in every allocated cell, the six sums equal those of `energyDetail::Reduction`, and the gauge residual equals the pointwise formula and `solver::staggeredDivergence()` its definition, with its sign, in every owned cell. For the projected face permittivity of `Diagonal` with the ellipsoid in a periodic box, the six sums of `coupledSums()` without a factor equal those of `energyDetail::Reduction`; the test counts the edges whose region one of the four cell faces alone decides and requires at least one. On two ranks with the split along x the factors of the shifted slab lie on one rank |
 | `chdr.diagnostics.monitors` | `test_monitors.cpp`, `ChdrMonitors.*` | Collocated random and Nyquist data, R1, R2 and R2Prime, Standard and NonStandard: magnetic divergence and Faraday at most \f$10^{-12}\f$; a planted E error is detected; exact zeros for zero data; planted continuity values; continuity unavailable after gaps and reloads |
 | `chdr.diagnostics.monitor-records` | `test_monitor_records.cpp`, `ChdrMonitorRecords.*` | Collocated `gauss_m` at most \f$10^{-12}\f$ for each reconstruction and stencil; result unchanged after a live-source overwrite |
 | `chdr.diagnostics.probe` | `test_probe.cpp`, `FourierProbe.*` | Refusals, gate order, FMA phase against an integer reference, Hann weights and sums, collective ownership failure (two ranks only), current channel against the source written before each solve |

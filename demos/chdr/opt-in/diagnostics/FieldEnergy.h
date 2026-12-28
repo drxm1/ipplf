@@ -55,6 +55,39 @@ namespace chdr::diagnostics {
         /// Slots 0 and 1 hold the vacuum and dielectric parts of \f$W_A\f$, slots 2 and 3 those
         /// of \f$W_\Phi\f$, and slots 4 and 5 the magnitude sums of \f$W_A\f$ and \f$W_\Phi\f$.
         using Sums = CompensatedSums<6>;
+
+        /** @brief Whether the term of one edge counts as dielectric.
+         * @param face The face permittivity of a law with one permittivity per cell face, or
+         * the diagonal B of a coupled permittivity matrix. On the positive cell faces, with
+         * valid upper ghosts.
+         * @param d The axis of the edge. The edge lies at the positive ends of the axes
+         * \f$e=(d+1)\bmod3\f$ and \f$f=(d+2)\bmod3\f$ of the cell (i, j, k), where the
+         * component d of the forward curl is.
+         * @param i Local x index of the cell, including the halo offset.
+         * @param j Local y index.
+         * @param k Local z index.
+         * @return True if the value differs from one on one of the four cell faces that
+         * contain the edge. These are the cell faces normal to e of this cell and of its upper
+         * neighbor along f, and the cell faces normal to f of this cell and of its upper
+         * neighbor along e.
+         * @details Reduction and CoupledReduction both call it, so an edge term has the same
+         * region in both. For the harmonic face permittivity of cell values of at least one
+         * (material::HarmonicFace), the result is true exactly if one of the four cells at the
+         * edge is no vacuum cell: apart from rounding, such a mean is one only if both cell
+         * values are one. A smoothed diagonal has no such relation to the cell centers: the
+         * value beside a cut cell can differ from one on a single cell face.
+         */
+        KOKKOS_INLINE_FUNCTION bool edgeCountsAsDielectric(
+            const material::CoupledAction::Faces& face, unsigned d, int i, int j, int k) {
+            const unsigned e = (d + 1) % 3, f = (d + 2) % 3;
+            material::CellIndex alongF(i, j, k), alongE(i, j, k);
+            ++alongF[f];
+            ++alongE[e];
+            return face[e](i, j, k) != 1 || face[f](i, j, k) != 1
+                   || face[e](alongF[0], alongF[1], alongF[2]) != 1
+                   || face[f](alongE[0], alongE[1], alongE[2]) != 1;
+        }
+
         /** @brief Accumulate the two cross-level quadratic invariants in one device pass.
          * @details With a and b the current and previous vector histories,
          *      \f$2W_A/V=\sum[\varepsilon_d((a_d-b_d)/dt)^2+(Ca)_d(Cb)_d]+g(a)g(b)/\chi\f$.
@@ -75,8 +108,8 @@ namespace chdr::diagnostics {
             KOKKOS_INLINE_FUNCTION void join(Sums& a, const Sums& b) const { a.merge(b); }
             /** @brief Split terms by their staggered locations, counting each once.
              * A face belongs to the dielectric when its permittivity differs from one.
-             * An edge belongs there when any of its four adjoining cells is dielectric;
-             * cell centres use the cell value. Thus both slab interfaces count as dielectric.
+             * An edge follows edgeCountsAsDielectric(), and a cell center the cell value.
+             * Thus both slab interfaces count as dielectric.
              */
             KOKKOS_INLINE_FUNCTION void operator()(int i, int j, int k, Sums& sums) const {
                 const unsigned region = current_m.epsilon_m(i, j, k) == 1 ? 0 : 1;
@@ -97,12 +130,8 @@ namespace chdr::diagnostics {
                     const double eps          = current_m.face_m[d](i, j, k);
                     const double velocity     = (a(i, j, k)[d + 1] - b(i, j, k)[d + 1]) / dt_m;
                     const unsigned faceRegion = eps != 1;
-                    material::CellIndex edge(i, j, k);
-                    ++edge[(d + 2) % 3];
                     const unsigned edgeRegion =
-                        current_m.face_m[(d + 1) % 3](i, j, k) != 1
-                        || current_m.face_m[(d + 2) % 3](i, j, k) != 1
-                        || current_m.face_m[(d + 1) % 3](edge[0], edge[1], edge[2]) != 1;
+                        edgeCountsAsDielectric(current_m.face_m, d, i, j, k);
                     term(sums, faceRegion, eps * velocity * velocity);
                     term(sums, edgeRegion, ca[d] * cb[d]);
                     term(sums, 2 + faceRegion,
@@ -144,32 +173,6 @@ namespace chdr::diagnostics {
                                                                  i, j, k, d, spacing_m[d], true);
             }
         };
-
-        /** @brief Whether the term of one edge counts as dielectric for a diagonal B.
-         * @param face B on the positive cell faces, with valid upper ghosts.
-         * @param d The axis of the edge. The edge lies at the positive ends of the axes
-         * \f$e=(d+1)\bmod3\f$ and \f$f=(d+2)\bmod3\f$ of the cell (i, j, k), where the
-         * component d of the forward curl is.
-         * @param i Local x index of the cell, including the halo offset.
-         * @param j Local y index.
-         * @param k Local z index.
-         * @return True if B differs from one on one of the four cell faces that contain the
-         * edge. These are the cell faces normal to e of this cell and of its upper neighbor
-         * along f, and the cell faces normal to f of this cell and of its upper neighbor along
-         * e.
-         * @details Reduction reads the first three of them, which reach the four cells at the
-         * edge. The B of a cut cell can differ from one on the fourth cell face alone.
-         */
-        KOKKOS_INLINE_FUNCTION bool edgeCountsAsDielectric(
-            const material::CoupledAction::Faces& face, unsigned d, int i, int j, int k) {
-            const unsigned e = (d + 1) % 3, f = (d + 2) % 3;
-            material::CellIndex alongF(i, j, k), alongE(i, j, k);
-            ++alongF[f];
-            ++alongE[e];
-            return face[e](i, j, k) != 1 || face[f](i, j, k) != 1
-                   || face[e](alongF[0], alongF[1], alongF[2]) != 1
-                   || face[f](alongE[0], alongE[1], alongE[2]) != 1;
-        }
 
         /** @brief The two invariants of Reduction for a coupled permittivity matrix M.
          * @details Let a and b be the vector parts and \f$\phi\f$, \f$\phi'\f$ the scalar

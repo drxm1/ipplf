@@ -27,6 +27,12 @@
  *   of energyDetail::Reduction, which includes the boundary cells. The gauge residual of every
  *   owned cell equals the pointwise formula of a diagonal law, and
  *   solver::staggeredDivergence() of the product equals its definition with its sign.
+ * - SmoothedDiagonalInBothReductions: for the projected face permittivity of the treatment
+ *   Diagonal with the ellipsoid in a periodic box, a law without a factor, the six sums of
+ *   energyDetail::coupledSums() equal those of energyDetail::Reduction. Beside the cut cells
+ *   this face permittivity differs from one on single cell faces. The test counts the edges
+ *   whose region one of the four cell faces at the edge alone decides, and requires at least
+ *   one.
  * Bodies with factors: the tilted slab, the ellipsoid and the shifted slab in a periodic box,
  * and the tilted slab in a box with an open z axis. The first three tests run with each body
  * and each split axis. On two ranks with the split axis x the shifted slab lies in the upper
@@ -45,6 +51,7 @@
 #include <utility>
 
 #include "core/material/O1VSCoefficients.h"
+#include "core/material/Smoothing.h"
 #include "core/solver/formulation/O1VSOperator.h"
 #include "core/solver/operators/StaggeredOperators.h"
 #include "opt-in/diagnostics/AlignedFieldEnergy.h"
@@ -772,5 +779,45 @@ namespace {
             expectSumsOfReduction(law, *now, *before);
             expectPointwiseGauge(law, *now, *before);
         }
+    }
+
+    /// One for every edge of an owned cell whose region the fourth cell face alone decides:
+    /// the three other cell faces that contain the edge have the value one. The four cell
+    /// faces are written out here, without the function that the reductions call.
+    struct EdgeOfTheFourthFace {
+        CoupledAction::Faces face_m;
+        KOKKOS_INLINE_FUNCTION void operator()(int i, int j, int k, long& count) const {
+            for (unsigned d = 0; d < 3; ++d) {
+                const unsigned e = (d + 1) % 3, f = (d + 2) % 3;
+                CellIndex alongF(i, j, k), alongE(i, j, k);
+                ++alongF[f];
+                ++alongE[e];
+                const bool three = face_m[e](i, j, k) != 1 || face_m[f](i, j, k) != 1
+                                   || face_m[e](alongF[0], alongF[1], alongF[2]) != 1;
+                count += !three && face_m[f](alongE[0], alongE[1], alongE[2]) != 1;
+            }
+        }
+    };
+
+    /// Number of the edges of EdgeOfTheFourthFace over all ranks.
+    long edgesOfTheFourthFace(const Law& law, const Level& level) {
+        long count = 0;
+        Kokkos::parallel_reduce("Edges of the fourth cell face", level.getFieldRangePolicy(),
+                                EdgeOfTheFourthFace{law.action_m.base()}, count);
+        MPI_Allreduce(MPI_IN_PLACE, &count, 1, MPI_LONG, MPI_SUM, law.owner_m.layout().comm);
+        return count;
+    }
+
+    TEST(CoupledMeasurements, SmoothedDiagonalInBothReductions) {
+        auto grid = makeGrid(0, true);
+        const MaterialOwner owner(grid.getMesh(), grid.getFL(), InterfaceMap{Body::Ellipsoid},
+                                  Smoothing<SmoothingTreatment::Diagonal>{});
+        const Law law{owner, CoupledAction{facePermittivity(owner), {}, {}, {}, true},
+                      Gauge::Uniform};
+        const auto now = law.level(3), before = law.level(5);
+        const long edges = edgesOfTheFourthFace(law, *now);
+        EXPECT_GT(edges, 0);
+        report("edges_of_the_fourth_cell_face", double(edges));
+        expectSumsOfReduction(law, *now, *before);
     }
 }  // namespace
