@@ -411,9 +411,13 @@ namespace chdr::material {
          * three-argument constructor. Collective.
          * @throws std::invalid_argument On all ranks, if a treatment other than Disabled
          * evaluates a value that is not finite and positive, or if the position overload of the
-         * sampler disagrees with its cell overload (reconstruction::reconstruct()).
+         * sampler disagrees with its cell overload (reconstruction::reconstruct()). Also for
+         * TwoColor, if a cell outside the margin of the open axes is cut and a periodic axis has
+         * an odd number of cells (coupledLaw()).
          * @throws std::overflow_error On all ranks, if one rank has more interface cells than
          * its local index holds.
+         * @throws std::runtime_error On all ranks, for TwoColor, if a factor of any rank is not
+         * positive and finite (coupledLaw()).
          */
         template <class Sampler, SmoothingTreatment Treatment>
             requires PermittivitySamplerFor<Sampler, Treatment>
@@ -451,7 +455,8 @@ namespace chdr::material {
          */
         const CoupledAction* coupledAction() const { return coupled_m.get(); }
 
-        /** @brief The first diagonal product of the effective treatment, normal to one axis.
+        /** @brief The diagonal permittivity of the effective treatment on the cell faces normal to
+         * one axis.
          * @details Entry \f$\mathbf i\f$ belongs to the positive cell face of cell
          * \f$\mathbf i\f$, with valid ghosts. For TwoColor this gives B in
          * \f$M=B^{1/2}SHSB^{1/2}\f$. B alone describes M only if coupledAction() is null.

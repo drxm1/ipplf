@@ -27,7 +27,7 @@
  *
  * CTest: chdr.solver.formulation.o1vs.serial and chdr.solver.formulation.o1vs.mpi2 run the
  * executable test-chdr-formulation without a filter, so each entry runs the eight tests of this
- * file and those of test_scalar_bound.cpp.
+ * file and those of the other test files of this directory.
  */
 #include <array>
 #include <cstdint>

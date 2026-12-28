@@ -164,8 +164,9 @@ namespace chdr::material {
      * @param cells Interfaces of the same mesh, after leaveOpenMarginUncut().
      * @param rule Permittivity at a cell face with at least one cut cell beside it.
      * @details The field starts as the complete harmonic field, with its ghosts and with the
-     * lower face of an open axis. So every cell face without a cut cell beside it has the bits of
-     * HarmonicFace. No cut cell lies beside an open boundary, so only the ghosts of other
+     * correction at the lower boundary of the box on an open axis
+     * (MaterialOwner::fixLowerFace()). So every cell face without a cut cell beside it has the
+     * bits of HarmonicFace. No cut cell lies beside an open boundary, so only the ghosts of other
      * ranks and of periodic images need a new exchange. Collective.
      *
      * The kernel has finished when the function returns, so the caller can then release the

@@ -37,7 +37,10 @@ on the field execution space; only field halos, reduction scalars and the gather
 cross MPI. Outside the tests, `apps/planar-interface/PlanePulse.h` uses the probe and
 `potentialEnergy`, `opt-in/output/FieldRunOutput.h` uses both energies, and the E24 program
 (`experiments/E24_rigid_bunch_in_vacuum`) uses `Monitors::gauge`, `Monitors::continuity` and
-`gaussDefect`. Only tests use the `Monitors` object.
+`gaussDefect`. The residual evaluator of the E25 and E28 programs
+(`experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h`) uses `reduceResidual` and,
+for a law with factors, `potentialProduct` and the two formulas of `CoupledResiduals.h`. The E25
+program also uses the probe and `spectralFlux`. Only tests use the `Monitors` object.
 
 ## Residual monitors (`Monitors.h`, `MonitorExpressions.h`)
 
@@ -700,6 +703,11 @@ Other tests use the diagnostics with the solver:
   monitor acceptance at \f$\varepsilon=1\f$, \f$\alpha=1\f$ and refusal otherwise.
 - `PlaneInterface.Normal` (`chdr.interface.normal`): \f$W_A\f$ against an independent Yee sum.
 - `Movies.InitialFields` (`chdr.interface.movies.unit.*`): \f$W_h\ge W_A\f$ for a TE start state.
+- `SmoothingResiduals` (`chdr.solver.formulation.o1vs.*`): `potentialProduct` in the gauge residual
+  and in the residual of Gauss's law of a coupled law, and `potentialEnergy` in the invariants of
+  the update.
+- The checks of E25 (`chdr.experiments.e25.checks`): `potentialEnergy` and `alignedFieldEnergy` of
+  a coupled law after one solve, against the work of the source.
 
 ## Library references
 

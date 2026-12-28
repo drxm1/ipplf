@@ -14,8 +14,9 @@ diagnostics under `demos/chdr/opt-in/diagnostics`, documented in the README ther
 `ChdrSolver` supports **both spatial readings**; applications select their
 sampling convention explicitly. The supported common-time contract is
 R2; R2Prime is its relabelled equivalence experiment, and R1 is the inherited
-regression/control. Homogeneous dielectric materials and mixed periodic/Mur
-boundaries are supported. Particles and material interfaces require further work.
+regression/control. Homogeneous dielectric materials, dielectric interfaces
+with `MaterialFormulation::O1VS` and mixed periodic/Mur boundaries are
+supported. Particles require further work.
 
 The constructor requires an explicit reconstruction. Select `EBReconstructionConvention::R2`
 for the common-time contract. Both collocated and staggered routes are retained
@@ -35,8 +36,10 @@ owner's `epsilon()` field, not a derived coefficient. Homogeneity is checked
 over owned samples across all ranks; halo copies do not contribute statistics.
 The guard reads cached rank-identical statistics before
 the base constructor enters collective operations. Nonuniform maps are permanently
-outside this formulation's validity. Future interface formulations provide their
-own guards, updates and bounds through `MaterialFormulation.h`.
+outside this formulation's validity. `MaterialFormulation::O1VS` is the
+formulation for them. It has its own guard, update and bounds
+(`formulation/MaterialFormulation.h`, `formulation/O1VSUpdate.h`) and requires
+the Standard stencil, the staggered reading and R2.
 
 The four potential components are \f$\psi=(\phi,\mathbf A)\f$, and the corresponding
 physical source remains \f$(\rho,\mathbf J)\f$. For unit permeability,
@@ -306,6 +309,88 @@ returned by `ChdrSolver`. `solve()` allocates no diagnostic storage; the
 residual monitors, the Fourier probe and the field energies are separate
 objects and functions (`opt-in/diagnostics/README.md`).
 
+## Smoothing treatments
+
+A smoothing treatment is the permittivity law of O1-VS on the cell faces of
+the cells that a dielectric interface cuts. It is a constant of the program,
+a tag at the simulation manager or, for a solver without the manager, at the
+material owner (`core/material/Smoothing.h`):
+
+```cpp
+using chdr::material::Smoothing;
+using chdr::material::SmoothingTreatment;
+
+chdr::simulation::ChDRSimulationManager manager(
+    box, map, settings, Smoothing<SmoothingTreatment::TwoColor>{});
+
+chdr::material::MaterialOwner owner(
+    mesh, layout, map, Smoothing<SmoothingTreatment::Diagonal>{});
+```
+
+Without the tag the treatment is `Disabled`. No interface is then looked for,
+and every bit of a run is that of the update without a treatment. The other
+two treatments evaluate the permittivity between the cell centers. Their map
+therefore satisfies `material::PermittivityFunction` in addition to
+`material::PermittivitySampler`: it has the call with a cell index, a position
+and the mark of every map, and a call with a position alone. Both are callable
+on the device and give the same bits at a cell center.
+`material::TwoMaterialMap` has both for every geometry with `contains()`.
+O1-VS accepts a permittivity of at least one, and with a treatment this holds
+for every evaluated position.
+
+A treatment acts on every cut cell of the run, whatever the body is.
+
+| Treatment | Permittivity on the cell faces | Additional work in a solve | Condition |
+|---|---|---|---|
+| `Disabled` | The harmonic mean of the two cell values on every cell face | None | None |
+| `Diagonal` | One coefficient per cell face. At each cell face beside a cut cell the projected permittivity replaces the harmonic mean (`material::projectedPermittivity()`) | None. The three coefficient fields hold other values | None |
+| `TwoColor` | The symmetric positive definite matrix \f$M=B^{1/2}SHSB^{1/2}\f$ with a diagonal \f$B\f$. \f$S\f$ and \f$H\f$ hold at most one factor per cut cell. Each factor is a rank-one update of the identity on the six cell faces of that cell. The inverse of \f$M\f$ has the same form and is exact (`material::CoupledAction`) | If the law has a factor on any rank: the coupled terms of the source, with eleven halo exchanges of one field of three components (next section). If its cuts give no factor, \f$B\f$ alone describes the law, no work is added, and `coupled_permittivity` is zero in the run record | An even number of cells on every periodic axis, if a cell outside the margin of the open axes is cut |
+
+Both smoothing treatments look for one interface plane in every cell with a
+jump between its point samples (`core/material/InterfaceReconstruction.h`).
+A cell with such a plane is a cut cell. A cell whose samples show a jump and
+do not fit one plane is flagged and counted, and it keeps the permittivity of
+its center. A feature that lies between all samples of a cell is not seen and
+cannot be flagged. A cut cell in the three outermost cell layers of an open
+axis is treated as uncut. If no cell is cut outside this margin, the effective
+treatment is `Disabled`.
+
+With O1-VS a smoothed owner holds its three coefficient fields in the place
+of the three fields of the harmonic mean
+(`material::MaterialOwner::allocatedBytes()`). `TwoColor` adds the factors
+and the list of their cell faces. In the solver its coupled terms need one
+work field of three components and one number per listed cell face (next
+section).
+
+The treatment selects the matrix of the permittivity. The gauge coefficient
+\f$\chi\f$ is a second setting that does not depend on it:
+`FormulationParameters::gauge_m` with `GaugeCoefficient::Uniform`, the
+default, or `GaugeCoefficient::RaisedForStability`, which stores one more cell
+field if a cell is raised. "Time step" below gives the two gauge policies and
+the time-step bound of a smoothed law, which can lie below that of the vacuum.
+It is the vacuum bound divided by the root of the larger of two numbers, the
+scalar bound and the transverse bound. `setSafetyFactor()` refers to the
+time-step bound of the selected law. The scalar and the transverse bound are
+proved for a periodic box. In a box with a Mur face they describe the
+interior, and no proof covers the Mur rows. The run record names the requested
+and the effective treatment, the gauge policy, and the scalar and the
+transverse bound under `effective.solver`.
+
+Two tests compare the treatments. Each has one geometry and two meshes, so
+neither establishes an asymptotic order or a statement for every interface.
+`PlateStack.DiagonalIsSecondOrder` has plates normal to a mesh axis whose
+sides lie between cell faces, and it measures the largest absolute error of
+\f$A_y\f$ over all cells. This error falls with the order two to within 0.1
+for `Diagonal` and with an order below 1.5 for `Disabled`.
+`PlateStack.TwoColorTilted` has plates that are tilted against the mesh. It
+measures the largest absolute error of \f$B_z\f$ at the positions that lie at
+least 1/16 of the plate period away from both plate sides, divided by the
+largest exact magnitude at these positions. This error falls with an order of
+at least 1.7 for `TwoColor` and with an order of at most 1.4 for `Diagonal`
+and for `Disabled`. In both tests the treatment under test also has the
+smaller error on both meshes. An interface that lies on cell faces cuts no
+cell and needs no treatment.
+
 ## Effective source with a coupled permittivity matrix
 
 With `Smoothing<SmoothingTreatment::TwoColor>` the owner builds B and the
@@ -375,17 +460,22 @@ periodic box, written out at that function. They bound the nonzero
 eigenvalues only. The constructor evaluates both numbers once over all ranks
 and refuses a value that is not positive and finite. If the inherited time
 step is at or above the reduced bound, `step()`, `reconstructEB()` and
-`markHistoryLoaded()` refuse it until `setSafetyFactor()` selects a step.
+`markHistoryLoaded()` refuse it until a step is selected. `setSafetyFactor()`
+selects a fraction of the reduced bound. An explicit time step of the
+simulation manager passes `admitsTimeStep()` first. `setTimeStepUnchecked()`
+also ends the refusal, and it does not examine the stability interval.
 
 In a box with a Mur face the cut cells in the three outermost cell layers of
 an open axis are treated as uncut. All six cell faces of a cell in the two
 outermost layers then keep the harmonic face mean. The two numbers describe
 the interior only, and no stability proof covers the Mur rows.
 `ChdrSolver::materialLaw()` returns the requested and the effective
-treatment, the numbers of cut cells and both numbers, and the run record
-writes them (`smoothing_requested`, `smoothing`, `cut_cells`,
+treatment, the counts of the cut, the flagged and the margin cells, the
+scalar and the transverse bound and the largest local gauge parameter. The
+run record writes them (`smoothing_requested`, `smoothing`, `cut_cells`,
 `flagged_cells`, `margin_cells`, `scalar_bound`, `transverse_bound`,
-`bound_scope`).
+`local_alpha_max`, `bound_scope`). It writes the three counts only if a
+treatment is requested.
 
 `FormulationParameters::gauge_m` selects the gauge coefficient of O1-VS
 (`GaugeCoefficient` in `O1VSOperator.h`). `Uniform`, the default, is
@@ -517,6 +607,8 @@ The citation keys used in source comments identify these works:
 - `bamberger1987SecondOrderCorner`: Alain Bamberger, Patrick Joly and Jean E. Roberts (1987), [Second Order Absorbing Boundary Conditions for the Wave Equation: A Solution for the Corner Problem](https://inria.hal.science/inria-00075909).
 - `fornberg1988FiniteDifferenceFormulas`: Bengt Fornberg (1988), [Generation of Finite Difference Formulas on Arbitrarily Spaced Grids](https://doi.org/10.1090/S0025-5718-1988-0935077-0).
 - `trefethen1986OneWayWellPosed`: Lloyd N. Trefethen and Laurence Halpern (1986), [Well-Posedness of One-Way Wave Equations and Absorbing Boundary Conditions](https://doi.org/10.1090/S0025-5718-1986-0856695-2).
+- `eymard2000FiniteVolume`: Robert Eymard, Thierry Gallouët and Raphaèle Herbin (2000), [Finite Volume Methods](https://hal.science/hal-02100732), Handbook of Numerical Analysis 7, 713–1020, doi:10.1016/S1570-8659(00)07005-8; page references use the author version hal-02100732v2.
+- `saad2003IterativeSparseSystems`: Yousef Saad (2003), [Iterative Methods for Sparse Linear Systems](https://doi.org/10.1137/1.9780898718003), second edition, SIAM; page references use the [author's copy](https://www-users.cse.umn.edu/~saad/books.html).
 
 [fallahi]: https://arxiv.org/abs/2009.13645
 [gauge]: https://arxiv.org/abs/2410.18414

@@ -7,6 +7,8 @@ Each input in [`inputs/`](inputs/) is one run of the table of the runs of E25.ty
 It gives every physical value in SI units: the kinetic energy, the charge, the widths of the
 bunch, the permittivity, the gap and the number of cells per meter along x and y.
 The case E25-C has no gap, because it measures at the places of all gaps.
+The program selects no smoothing treatment, so the solver evolves the harmonic face
+permittivity, and `run.json` names it (`effective.solver.smoothing` is `disabled`).
 
 From the project root, in the project Nix environment, build the executable and run the checks.
 

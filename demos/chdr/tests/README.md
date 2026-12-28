@@ -529,7 +529,7 @@ Run the short entries with
 ## `core/solver/formulation`: O1-VS
 
 The executable `test-chdr-formulation` tests the O1-VS material formulation of
-`ChdrSolver`, the update for planar dielectric interfaces in the staggered
+`ChdrSolver`, the update for dielectric interfaces in the staggered
 reading. Each entry runs all tests of the suites `O1VS`, `ScalarStiffnessBound`,
 `CoupledStiffnessBound`, `CoupledTransverseBound`, `CoupledEffectiveSource`, `Smoothing`,
 `SmoothingResiduals` and `PlateStack`, which have the eight rows below. Run it with
@@ -668,7 +668,8 @@ section or equation they use.
   Media*, [arXiv:1406.4780](https://arxiv.org/abs/1406.4780). Cited in
   `core/material/OwnerOracles.h`, `apps/planar-interface/InterfaceOracles.h`,
   `opt-in/diagnostics/test_interface_energy.cpp`, `test_spectral_flux.cpp`,
-  `core/solver/formulation/test_o1vs_regression.cpp` and ten files of `core/solver`.
+  `core/solver/formulation/test_o1vs_regression.cpp`, `test_plate_stack.cpp`,
+  `test_smoothing_residuals.cpp` and ten files of `core/solver`.
 - `christlieb2024GaugeConserving`: A. J. Christlieb, W. A. Sands and S. R.
   White (2025), *A Particle-in-Cell Method for Plasmas with a Generalized
   Momentum Formulation, Part III: A Family of Gauge Conserving Methods*,
@@ -702,7 +703,7 @@ section or equation they use.
   `src/MaxwellSolvers/OuterLayerOracles.h`, `apps/planar-interface/InterfaceOracles.h`,
   `core/input/check_runs.py`,
   `opt-in/diagnostics/test_probe_full.cpp`, `test_spectral_flux.cpp`, seven files of `apps/vacuum-wave` and
-  twenty files of `core/solver`.
+  twenty-one files of `core/solver`.
 - `fitzpatrick2014ClassicalElectromagnetism`: R. Fitzpatrick (2014), *Classical
   Electromagnetism*, <https://farside.ph.utexas.edu/teaching/jk1/jk1.html>.
   Cited in `core/input/check_runs.py`, `core/input/test_input.cpp`,
@@ -746,7 +747,9 @@ section or equation they use.
   J. Numer. Anal. 40, 1940–1967,
   [doi:10.1137/S0036142901397435](https://doi.org/10.1137/S0036142901397435).
   Cited in `core/solver/accuracy/MediumOracles.h`, `core/solver/support/RandomFields.h`,
-  `core/solver/mur/test_mur_stability.cpp`, `opt-in/diagnostics/test_interface_energy.cpp`.
+  `core/solver/mur/test_mur_stability.cpp`,
+  `core/solver/formulation/test_smoothing_residuals.cpp`,
+  `opt-in/diagnostics/test_interface_energy.cpp`.
 - `mohr2025Codata2022`: P. J. Mohr, D. B. Newell, B. N. Taylor and E. Tiesinga
   (2025), *CODATA Recommended Values of the Fundamental Physical Constants:
   2022*, Reviews of Modern Physics 97(2), 025002,
@@ -764,6 +767,10 @@ section or equation they use.
   and Dot Product*, SIAM Journal on Scientific Computing 26(6), 1955–1988,
   [doi:10.1137/030601818](https://doi.org/10.1137/030601818). Cited in
   `opt-in/diagnostics/test_compensated_sums.cpp`.
+- `orfanidis2016ElectromagneticWavesAntennas`: S. J. Orfanidis (2016),
+  *Electromagnetic Waves and Antennas*, Rutgers University,
+  <https://ece.rutgers.edu/orfanidis>. Cited in
+  `core/solver/formulation/test_plate_stack.cpp`.
 - `oskooi2010meep`: A. F. Oskooi, D. Roundy, M. Ibanescu, P. Bermel, J. D.
   Joannopoulos and S. G. Johnson (2010), *Meep: A flexible free-software package
   for electromagnetic simulations by the FDTD method*, Computer Physics

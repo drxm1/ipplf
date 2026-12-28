@@ -10,6 +10,8 @@ p is the number of cells per millimeter along x and y; along z the solver has 2p
 The input gives every physical value in SI units: the kinetic energy (in eV), the charge, the
 widths of the bunch, the relative permittivity, the gap and the number of cells per meter
 along x and y.
+The program selects no smoothing treatment, so the solver evolves the harmonic face
+permittivity, and `run.json` names it (`effective.solver.smoothing` is `disabled`).
 
 From the project root, in the project Nix environment, build the executable and run the checks.
 

@@ -101,7 +101,7 @@ namespace chdr::solver {
         /** @brief Read \f$\chi^{-1}\f$ from one cell field from now on.
          * @param inverseChi \f$\chi^{-1}\f$ in every cell, with synchronized ghosts. The view
          * keeps its allocation alive, as the other coefficient views do.
-         * @details The factor becomes one. The expression of
+         * @details inverseChiFactor_m becomes one. The expression of
          * inverseTimeDerivativeCoefficient() is unchanged, so the update has no branch on the
          * policy. chi() returns the reciprocal of the stored value from now on.
          */
