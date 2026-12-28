@@ -21,7 +21,6 @@ namespace chdr::material {
     using ScalarFieldConstView = ScalarField::view_type::const_type;
     using CellIndex            = ippl::Vector<int, 3>;
     using Position             = ippl::Vector<double, 3>;
-    using Policy               = Kokkos::MDRangePolicy<Kokkos::Rank<3>>;
 
     using EpsilonrType = double;
     /// Require const invocation with the material sampling arguments and an exact double result.
@@ -231,13 +230,6 @@ namespace chdr::material {
             return result;
         }
 
-        /// Include the one ghost layer, edges and corners, excluding view padding.
-        inline Policy allocationPolicy(const ScalarField& field) {
-            const auto view = field.getView();
-            return Policy({0, 0, 0},
-                          {int(view.extent(0)), int(view.extent(1)), int(view.extent(2))});
-        }
-
         /// Refuse insufficient local extents collectively before allocating fields.
         inline Layout& checkedLayout(Layout& layout) {
             const auto local = layout.getLocalNDIndex();
@@ -294,7 +286,7 @@ namespace chdr::material {
                 const int end = int(view.extent(axis)) - 1;
                 // Include transverse ghosts so edges and corners are filled too.
                 Kokkos::parallel_for(
-                    "Extend physical material", allocationPolicy(field),
+                    "Extend physical material", ippl::getRangePolicy(view),
                     KOKKOS_LAMBDA(int i, int j, int k) {
                         CellIndex source(i, j, k);
                         if (low && source[axis] == 0)
@@ -599,7 +591,7 @@ namespace chdr::material {
             const auto view        = epsilon();
             std::uint64_t bad      = 0;
             Kokkos::parallel_reduce(
-                "Verify complete material", detail::allocationPolicy(epsilon_m),
+                "Verify complete material", ippl::getRangePolicy(view),
                 KOKKOS_LAMBDA(int i, int j, int k, std::uint64_t& errors) {
                     const auto source = coordinates.source(coordinates.global(i, j, k));
                     bool marked       = false;
@@ -642,7 +634,7 @@ namespace chdr::material {
                 const auto output = field.getView();
                 const auto input  = epsilon();
                 Kokkos::parallel_for(
-                    "Derive lower boundary face", detail::allocationPolicy(field),
+                    "Derive lower boundary face", ippl::getRangePolicy(output),
                     KOKKOS_LAMBDA(int i, int j, int k) {
                         if (CellIndex(i, j, k)[Axis] == 0)
                             output(i, j, k) = rule(input, i, j, k);

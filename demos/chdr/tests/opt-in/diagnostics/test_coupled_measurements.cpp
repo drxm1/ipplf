@@ -88,9 +88,9 @@ namespace {
     /// Every allocated cell of a level. A field on the cell faces of the same layout has the
     /// same allocation. The range is written out here, so that no test depends on the range
     /// of a function that it tests.
-    Policy allCells(const Level& level) {
+    Kokkos::MDRangePolicy<Kokkos::Rank<3>> allCells(const Level& level) {
         const auto view = level.getView();
-        return Policy({0, 0, 0}, {int(view.extent(0)), int(view.extent(1)), int(view.extent(2))});
+        return {{0, 0, 0}, {int(view.extent(0)), int(view.extent(1)), int(view.extent(2))}};
     }
 
     /** @brief \f$\chi^{-1}=f/(\alpha\varepsilon^2)\f$ with a factor f between 1/2 and 1 that

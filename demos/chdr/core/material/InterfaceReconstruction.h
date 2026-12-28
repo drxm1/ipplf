@@ -185,11 +185,10 @@ namespace chdr::material::reconstruction {
                       const Reconstruction& cells) {
             const auto coordinates = material::detail::coordinates(owner.mesh(), owner.layout());
             const auto epsilon     = owner.epsilon();
-            const Policy allocation({0, 0, 0}, {int(epsilon.extent(0)), int(epsilon.extent(1)),
-                                                int(epsilon.extent(2))});
             Survey result;
             Kokkos::parallel_reduce(
-                Locate ? "Locate material jumps" : "Measure dielectric interfaces", allocation,
+                Locate ? "Locate material jumps" : "Measure dielectric interfaces",
+                ippl::getRangePolicy(epsilon),
                 CellPass<Locate, Function>{sample, coordinates, epsilon, cells.index_m,
                                            cells.cells_m},
                 result);

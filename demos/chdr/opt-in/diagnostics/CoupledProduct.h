@@ -3,9 +3,6 @@
  * potential, for a measurement.
  */
 #pragma once
-#include <concepts>
-#include <cstddef>
-
 #include "core/base/FieldContainer.h"
 #include "core/material/CoupledAction.h"
 
@@ -43,23 +40,6 @@ namespace chdr::diagnostics {
             }
         };
 
-        /// The view of a field of the mesh: one value for the three indices of an allocated cell.
-        template <class T>
-        concept CellView = requires(const T& view, int i) {
-            view(i, i, i);
-            { view.extent(0) } -> std::convertible_to<std::size_t>;
-        };
-        static_assert(CellView<PotentialView>);
-        static_assert(CellView<material::FaceField::view_type>);
-
-        /// Every allocated cell of the view of a field: the owned cells and the one ghost layer
-        /// with its edges and corners.
-        template <CellView View>
-        material::Policy allocation(const View& view) {
-            return material::Policy(
-                {0, 0, 0}, {int(view.extent(0)), int(view.extent(1)), int(view.extent(2))});
-        }
-
         /// Turn \f$BF\f$ in every allocated cell into \f$MF\f$ with the ghosts of other ranks
         /// and of periodic images.
         inline void applyFactorsAndExchange(const material::CoupledAction& action,
@@ -94,7 +74,7 @@ namespace chdr::diagnostics {
                                  const coupledProductDetail::PotentialView& potential,
                                  material::FaceField& product) {
         Kokkos::parallel_for(
-            "Diagonal B times a potential", coupledProductDetail::allocation(product.getView()),
+            "Diagonal B times a potential", ippl::getRangePolicy(product.getView()),
             coupledProductDetail::BaseTimesPotential{potential, action.base(), product.getView()});
         coupledProductDetail::applyFactorsAndExchange(action, product);
     }
@@ -118,8 +98,7 @@ namespace chdr::diagnostics {
                                 const coupledProductDetail::PotentialView& now,
                                 const coupledProductDetail::PotentialView& before, double dt,
                                 material::FaceField& product) {
-        Kokkos::parallel_for("Diagonal B times a velocity",
-                             coupledProductDetail::allocation(product.getView()),
+        Kokkos::parallel_for("Diagonal B times a velocity", ippl::getRangePolicy(product.getView()),
                              coupledProductDetail::BaseTimesVelocity{now, before, dt, action.base(),
                                                                      product.getView()});
         coupledProductDetail::applyFactorsAndExchange(action, product);

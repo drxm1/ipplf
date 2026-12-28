@@ -97,8 +97,7 @@ namespace chdr::material {
                              int(index.extent(2)) - 1);
         std::uint64_t changed = 0;
         Kokkos::parallel_reduce(
-            "Leave the open margin uncut",
-            Policy({0, 0, 0}, {last[0] + 1, last[1] + 1, last[2] + 1}),
+            "Leave the open margin uncut", ippl::getRangePolicy(index),
             KOKKOS_LAMBDA(int i, int j, int k, std::uint64_t& count) {
                 const CellIndex local(i, j, k), global = coordinates.global(i, j, k);
                 bool margin = false, owned = true;
