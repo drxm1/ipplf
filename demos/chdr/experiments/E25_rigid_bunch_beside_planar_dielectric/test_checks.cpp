@@ -5,6 +5,9 @@
  * @details Each check throws with the name of the failed relation. The program runs on one or
  * more MPI ranks; every reduction is global. The source checks use a box that is smaller than
  * the boxes of E25.typ, with the level p = 2 and the gap 2 mm.
+ * A current impulse at a dielectric sphere tests both gauge policies with TwoColor.
+ * It checks the residuals after 1 and 32 solves, the energies after the first solve
+ * and the conservation of the vector potential energy.
  */
 #include "Ippl.h"
 
@@ -30,6 +33,8 @@
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Start.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Video.h"
+#include "opt-in/diagnostics/AlignedFieldEnergy.h"
+#include "opt-in/diagnostics/FieldEnergy.h"
 
 namespace {
     using namespace chdr;
@@ -624,6 +629,126 @@ namespace {
                         "start after one solve, component " + std::to_string(component));
     }
 
+    /// The sphere cuts the cells (15,16,16) and (16,16,16), on either side of the rank seam.
+    struct InteriorBall {
+        KOKKOS_INLINE_FUNCTION bool contains(double x, double y, double z) const {
+            const double dx = x - 17.35, dy = y - 7.25, dz = z - 7.25;
+            return dx * dx + dy * dy + dz * dz < 1.9 * 1.9;
+        }
+    };
+
+    /** @brief Unit current through one x cell face at time zero.
+     * @details With \f$h_x=1\f$, continuity (E25Residuals.h) gives the charge density
+     * \f$-\Delta t\f$ in the lower cell and \f$+\Delta t\f$ in the upper one from
+     * \f$t=\Delta t/2\f$ onwards. The sampler receives exactly representable coordinates.
+     */
+    struct CurrentImpulse {
+        double step_m;
+        static constexpr double FACE = 16, TRANSVERSE = 8.25;
+        KOKKOS_INLINE_FUNCTION double operator()(double x, double y, double z, double t,
+                                                 unsigned c) const {
+            if (y != TRANSVERSE || z != TRANSVERSE)
+                return 0;
+            if (c == 0 && t > 0)
+                return x == FACE - .5 ? -step_m : x == FACE + .5 ? step_m : 0;
+            return c == 1 && x == FACE && t == 0 ? 1 : 0;
+        }
+    };
+    static_assert(solver::FieldComponentSampler<CurrentImpulse>);
+
+    /** @brief Energies after one solve from zero histories, from the work of the source.
+     * @details Deduction from [chew2014generalizedgauge, Eqs. (16), (17)] and the discrete
+     * sums of diagnostics::potentialEnergy(). The first update gives
+     * \f$MA^1=\Delta t^2J^0\f$ and \f$\chi\phi^{3/2}=\Delta t^2\rho^{1/2}\f$.
+     * The cross terms vanish. Thus twice the vector and scalar energies per cell volume are
+     * \f$(A^1)^T J^0\f$ and \f$(\phi^{3/2})^T\rho^{1/2}\f$. Since
+     * \f$E^{1/2}=-A^1/\Delta t\f$, the electric energy equals the vector energy at this time.
+     */
+    double firstEnergies(Solver& state, const material::MaterialOwner& owner) {
+        const auto work         = ippl::innerProduct(state.A_n, state.sourceField());
+        const auto squares      = ippl::innerProduct(state.magneticField(), state.magneticField());
+        const double halfVolume = 0.125;
+        const double vector = halfVolume * work[1], scalar = halfVolume * work[0];
+        const double aligned = vector + halfVolume * (squares[0] + squares[1] + squares[2]);
+        expectTrue(vector > 0 && scalar > 0, "nonzero work of the current and charge");
+        const auto norm = ippl::innerProduct(state.A_n, state.A_n);
+        expectTrue(norm[2] > 0 && norm[3] > 0, "coupling of the x impulse to y and z");
+        const auto energy = diagnostics::potentialEnergy(state);
+        expectBelow(energy.vector_m.total() / vector - 1, 1.e-10, "vector work");
+        expectBelow(energy.scalar_m.total() / scalar - 1, 1.e-10, "scalar work");
+        expectBelow(diagnostics::alignedFieldEnergy(state, owner) / aligned - 1, 1.e-10,
+                    "aligned energy");
+        return vector;
+    }
+
+    /// A single coefficient at an electric sample describes none of these three measurements.
+    void checkPointwiseRefusals(Solver& state) {
+        expectTrue(state.coupledAction() != nullptr, "a coupled law at the current impulse");
+        expectRefusal(
+            [&] {
+                facePermittivityX(state, {15, 16, 16});
+            },
+            "one coefficient for M");
+        expectRefusal(
+            [&] {
+                gaugeFormula(state);
+            },
+            "pointwise gauge formula for M");
+        expectRefusal(
+            [&] {
+                gaussFormula(state, state.sourceField());
+            },
+            "pointwise Gauss formula for M");
+    }
+
+    /** @brief Measure the response to an impulse at the cell face between a black and a white
+     * cut cell, on the rank boundary of two ranks.
+     * @details The charge stays, so only the vector invariant must keep its value after the
+     * first solve (diagnostics::potentialEnergy()). The residuals of E25 and E28 must vanish
+     * to rounding at both times.
+     */
+    void checkCoupledResiduals(Simulation& run) {
+        run.load(ZeroPotential{});
+        auto& state = run.solver();
+        checkPointwiseRefusals(state);
+        const CurrentImpulse impulse{state.getDt()};
+        run.setSourceSampler(impulse);
+        Residuals check(state, experiments::e24::makeSourceWriter(impulse));
+        double first = 0;
+        run.advance(32, [&](long long n, Solver& current, const material::MaterialOwner& owner) {
+            if (n != 1 && n != 32)
+                return;
+            if (n == 1)
+                first = firstEnergies(current, owner);
+            else
+                expectBelow(diagnostics::potentialEnergy(current).vector_m.total() / first - 1,
+                            1.e-10, "vector invariant");
+            for (const auto& row : check.evaluate(current)) {
+                expectBelow(row.rMax_m, 1.e-10, row.quantity_m);
+                expectBelow(row.r2_m, 1.e-10, row.quantity_m);
+            }
+        });
+    }
+
+    /// The same compatible start and current on a periodic mesh, with each gauge policy.
+    void checkCoupledMeasurements() {
+        const simulation::ChdrCartesianGridSettings box{{32, 32, 32}, {1, .5, .5}};
+        const material::TwoMaterialMap<InteriorBall> map{{}, 4., 1.};
+        for (const auto policy :
+             {solver::GaugeCoefficient::Uniform, solver::GaugeCoefficient::RaisedForStability}) {
+            simulation::ChdrSolverSettings settings;
+            settings.formulation_m->gauge_m = policy;
+            Simulation run(box, map, settings,
+                           material::Smoothing<material::SmoothingTreatment::TwoColor>{});
+            if (ippl::Comm->size() == 2) {
+                const auto x = run.solver().A_n.getLayout().getLocalNDIndex()[0];
+                expectTrue(x.last() == 15 || x.first() == 16,
+                           "current impulse at the rank boundary");
+            }
+            checkCoupledResiduals(run);
+        }
+    }
+
     /// \f$G^n\f$ of the solver's state in every owned cell, in a view with the potential's extents.
     Kokkos::View<double***> gaugeValues(Solver& solver) {
         const auto gauge = gaugeFormula(solver);
@@ -704,6 +829,7 @@ int main(int argc, char** argv) {
         checkIntegralRules();
         checkStartKept();
         checkResidualIdentity();
+        checkCoupledMeasurements();
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
         status = 1;

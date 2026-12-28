@@ -2,6 +2,11 @@
  * @brief Effective-source O1-VS update through the unchanged Standard kernel.
  */
 #pragma once
+#include <memory>
+
+#include "core/solver/formulation/CoupledEffectiveSource.h"
+#include "core/solver/formulation/CoupledStiffnessBound.h"
+#include "core/solver/formulation/CoupledTransverseBound.h"
 #include "core/solver/formulation/MaterialStepContext.h"
 #include "core/solver/formulation/O1VSOperator.h"
 #include "core/solver/formulation/ScalarStiffnessBound.h"
@@ -36,15 +41,16 @@ namespace chdr::solver {
     /** @brief Cell rule for material::MaterialOwner::evaluate(): \f$\chi^{-1}\f$ of
      * GaugeCoefficient::RaisedForStability.
      * @details In a cell with \f$d_{\mathbf i}>\alpha\varepsilon_{\mathbf i}^2\f$ the rule
-     * returns \f$1/d_{\mathbf i}\f$, with the majorant d of ScalarStiffnessBound. In every
+     * returns \f$1/d_{\mathbf i}\f$, with the majorant d of the scalar stiffness. In every
      * other cell it returns the reciprocal that the operator of the uniform coefficient reads.
      * Such a cell therefore keeps the bits of GaugeCoefficient::Uniform, and no expression of
      * the uniform coefficient is written a second time. The rule has no face axis: the owner
      * evaluates it in the owned cells and synchronizes the ghosts.
      */
+    template <CellValue Majorant>
     struct RaisedInverseChi {
         static constexpr int ForwardAxis = -1;
-        ScalarStiffnessBound majorant_m;
+        Majorant majorant_m;
         O1VSOperator uniform_m;
         KOKKOS_INLINE_FUNCTION double operator()(material::ScalarFieldConstView, int i, int j,
                                                  int k) const {
@@ -71,7 +77,9 @@ namespace chdr::solver {
      * \f$+mD_\Phi\Phi\f$. Substitution into the Standard recurrence gives Chew's
      * equations (16)--(18) [chew2014generalizedgauge], discretized by forward/backward
      * differences [ryu2016potentialfdtd, App. A]. The caller retains physical sources.
-     * One four-component workspace and one device pass precede baseStep's exchange.
+     * This first pass uses the diagonal B. When the law has factors, CoupledEffectiveSource
+     * adds the remaining terms to the same four-component field. Both cases use the same
+     * recurrence in MaterialStepContext::baseStep().
      */
     class O1VSUpdate final : public MaterialUpdate {
     public:
@@ -79,17 +87,27 @@ namespace chdr::solver {
          * geometry.
          * @param gauge With GaugeCoefficient::RaisedForStability and a scalar bound of the
          * uniform coefficient above one, the constructor stores \f$\chi^{-1}\f$ of the raised
-         * coefficient in one cell field (raiseGaugeCoefficient()). In every other case it
+         * coefficient in one cell field (selectGauge()). In every other case it
          * stores no field, and the update is that of GaugeCoefficient::Uniform in every bit.
+         * @details Construct the scalar majorant once. Its temporary fields are released
+         * before the transverse bound is evaluated. Only a law with at least one factor
+         * over all ranks allocates a CoupledEffectiveSource.
          */
         O1VSUpdate(const material::MaterialOwner& owner, double alpha, GaugeCoefficient gauge,
                    AJFourFieldsType& prototype)
             : operator_m(prototype, owner, alpha)
-            , scalarBound_m(evaluateScalarBound(owner, prototype))
-            , transverseBound_m(evaluateTransverseBound(owner, prototype))
             , largestLocalAlpha_m(alpha) {
-            if (gauge == GaugeCoefficient::RaisedForStability && scalarBound_m > 1)
-                raiseGaugeCoefficient(owner, prototype);
+            if (const auto* action = owner.coupledAction()) {
+                selectGauge(owner, gauge, prototype, CoupledStiffnessBound(owner, *action));
+                transverseBound_m = coupledTransverseBound(owner, *action);
+                coupling_m        = std::make_unique<CoupledEffectiveSource>(owner, *action);
+            } else if (owner.effectiveTreatment() != material::SmoothingTreatment::Disabled) {
+                selectGauge(owner, gauge, prototype,
+                            ScalarStiffnessBound(owner, operator_m.face_m));
+                for (const auto& face : operator_m.face_m)
+                    transverseBound_m =
+                        std::max(transverseBound_m, largestPositive(prototype, Reciprocal{face}));
+            }
             effective_m.initialize(prototype.get_mesh(), prototype.getLayout());
         }
 
@@ -124,6 +142,8 @@ namespace chdr::solver {
                                                  : m * source(i, j, k)[c] + correction;
                     }
                 });
+            if (coupling_m)
+                coupling_m->add(op, context.source(), effective_m, bounds);
             context.baseStep(context.dt(), effective_m);
         }
 
@@ -135,15 +155,15 @@ namespace chdr::solver {
          * @details The recurrence \f$v^{n+1}-2v^n+v^{n-1}=k^2Av^n\f$ with a matrix A that has
          * real negative eigenvalues \f$\lambda_j\f$ and a complete system of eigenvectors is
          * stable if \f$\max_j\lvert\lambda_j\rvert k^2<4\f$ [kreiss2002SecondOrderWave,
-         * section 2, text after Eq. (2.9), p. 1945]. Below, M is the diagonal matrix of the face
-         * permittivities and \f$\chi\f$ that of the gauge coefficient, for either
-         * GaugeCoefficient. Both are positive: transverseBound() refuses a face permittivity
-         * that is not, and scalarBound() a gauge coefficient that is not.
+         * section 2, text after Eq. (2.9), p. 1945]. Here M is the symmetric positive definite
+         * permittivity matrix on the cell faces. It is diagonal or the product of the positive
+         * factors of material::CoupledAction in symmetric order. The diagonal matrix
+         * \f$\chi\f$ of the gauge coefficient is positive for either GaugeCoefficient.
          *
          * Deduction for the scalar equation: \f$A=-\chi^{-1}G^TMG\f$ is similar to the symmetric
          * matrix \f$-\chi^{-1/2}G^TMG\chi^{-1/2}\f$. This has real eigenvalues, none of them
          * positive, because \f$G^TMG\f$ is positive semidefinite. With the majorant \f$d\f$ and
-         * \f$\kappa\f$ of ScalarStiffnessBound,
+         * \f$\kappa\f$ of ScalarStiffnessBound or CoupledStiffnessBound,
          * \f$\phi^TG^TMG\phi\le\kappa^2\sum_{\mathbf i}d_{\mathbf i}\phi_{\mathbf i}^2\le
          * \kappa^2\beta\,\phi^T\chi\phi\f$. Hence \f$\lvert\lambda_j\rvert\le\kappa^2\beta\f$ and
          * \f$k<2/(\kappa\sqrt\beta)\f$, where \f$2/\kappa\f$ is the vacuum bound of
@@ -165,7 +185,9 @@ namespace chdr::solver {
          *   the vectors with \f$G^TMv=0\f$ to such vectors. The two spaces are orthogonal in
          *   the inner product of M and together they contain every vector.
          * - On the gradients the nonzero eigenvalues are those of the scalar equation.
-         * - On the other vectors \f$v^TKv\le-v^TLv\le\kappa^2v^Tv\le\kappa^2\beta_T\,v^TMv\f$.
+         * - On the other vectors \f$v^TKv\le-v^TLv\le\kappa^2\beta_T\,v^TMv\f$ by
+         *   coupledTransverseBound() for a law with factors. For a diagonal law use
+         *   \f$-v^TLv\le\kappa^2v^Tv\f$ and the largest reciprocal entry of M.
          *
          * So \f$\lvert\lambda_j\rvert\le\kappa^2\max(\beta,\beta_T)\f$ for the vector equation.
          *
@@ -183,12 +205,13 @@ namespace chdr::solver {
             return bound > 1 ? vacuum / std::sqrt(bound) : vacuum;
         }
         /** @brief \f$\beta=\max(1,\max_{\mathbf i}d_{\mathbf i}/\chi_{\mathbf i})\f$ over the
-         * owned cells of all ranks, with the majorant \f$d\f$ of ScalarStiffnessBound.
+         * owned cells of all ranks, with the majorant \f$d\f$ of ScalarStiffnessBound or
+         * CoupledStiffnessBound.
          * @details Exactly one if no smoothing treatment is in effect
          * (material::MaterialOwner::effectiveTreatment()). Then
          * \f$d_{\mathbf i}=\varepsilon_{\mathbf i}\le\alpha\varepsilon_{\mathbf i}^2\f$ for
          * \f$\alpha\f$ and \f$\varepsilon\f$ at least one, and nothing is evaluated. With a
-         * stored raised coefficient it is one except for a rounding (raiseGaugeCoefficient()).
+         * stored raised coefficient it is one except for rounding (selectGauge()).
          */
         double scalarBound() const { return scalarBound_m; }
         /** @brief Largest local gauge parameter
@@ -200,23 +223,29 @@ namespace chdr::solver {
          * its smallest value: a map can raise every cell.
          */
         double largestLocalAlpha() const { return largestLocalAlpha_m; }
-        /** @brief \f$\beta_T=\max(1,\max_f\varepsilon_f^{-1})\f$ over the cell faces of the
-         * owned cells of all ranks.
-         * @details Exactly one if no smoothing treatment is in effect, and nothing is
-         * evaluated then. The projected permittivity of a cell face lies between the values
-         * that entered it (material::projectedPermittivity()), which are at least one for the
-         * admitted input. So this bound is one for Diagonal too, except for rounding. It is
-         * evaluated because a face permittivity that is not positive and finite must stop the
-         * setup.
+        /** @brief Transverse bound \f$\beta_T\f$ of maxStableTimeStep().
+         * @details Exactly one when no smoothing is in effect. For a law with factors it is
+         * the bound of coupledTransverseBound(). For any other smoothed law it is the larger
+         * of one and the maximum of \f$1/B_f\f$ over the cell faces. Both
+         * material::projectedPermittivity() and material::coupledBase() give values between
+         * the smallest and largest input, so \f$B_f\ge 1\f$ up to rounding. A nonpositive or
+         * nonfinite reciprocal stops setup. Raising the gauge coefficient changes only the
+         * scalar bound.
          */
         double transverseBound() const { return transverseBound_m; }
+
+        /// Immutable coupled law of this update. Null if B alone describes the law.
+        const material::CoupledAction* coupledAction() const {
+            return coupling_m ? &coupling_m->action() : nullptr;
+        }
         /** @brief Read the coefficients of this update at one potential level.
          * @param level A potential field on the mesh and layout of this update. Its halos must
          * be valid wherever the caller evaluates an expression that reads neighbours.
          * @details advance() evaluates its effective source with this value, and
-         * ChdrSolver::o1vsOperator() gives the same value to a measurement. The face
-         * permittivities, \f$\chi\f$ and its reciprocal of a residual or an energy are
-         * therefore those of the update. The value copies view handles and no field data.
+         * ChdrSolver::o1vsOperator() gives the same value to a measurement. It includes
+         * the diagonal B, \f$\chi\f$ and its reciprocal. For the full product with M a
+         * measurement also needs coupledAction() when present. The value copies view
+         * handles and no field data.
          */
         O1VSOperator operatorAt(const AJFourFieldsType& level) const {
             auto op        = operator_m;
@@ -225,53 +254,40 @@ namespace chdr::solver {
         }
 
     private:
-        /// Evaluate scalarBound() once at construction. Collective if a treatment is effective.
-        double evaluateScalarBound(const material::MaterialOwner& owner,
-                                   const AJFourFieldsType& prototype) const {
-            if (owner.effectiveTreatment() == material::SmoothingTreatment::Disabled)
-                return 1;
-            const RatioToChi<ScalarStiffnessBound> ratio{
-                ScalarStiffnessBound(owner, operator_m.face_m), operator_m};
-            return std::max(1.0, largestPositive(prototype, ratio));
+        /// Compute the scalar bound with the current reciprocal of the gauge coefficient.
+        template <CellValue Majorant>
+        double scalarRatio(const AJFourFieldsType& prototype, const Majorant& d) const {
+            return std::max(1.0, largestPositive(prototype, RatioToChi<Majorant>{d, operator_m}));
         }
-        /// Evaluate transverseBound() once at construction, one reduction per face field.
-        double evaluateTransverseBound(const material::MaterialOwner& owner,
-                                       const AJFourFieldsType& prototype) const {
-            double largest = 1;
-            if (owner.effectiveTreatment() != material::SmoothingTreatment::Disabled)
-                for (const auto& face : operator_m.face_m)
-                    largest = std::max(largest, largestPositive(prototype, Reciprocal{face}));
-            return largest;
-        }
-        /** @brief Replace the uniform gauge coefficient by that of
-         * GaugeCoefficient::RaisedForStability.
-         * @details Collective: one evaluation of RaisedInverseChi with one exchange of its
-         * ghosts, and two reductions. The field is local to this function. The view of the
-         * operator keeps its allocation, and a time step exchanges nothing more than before.
+
+        /** @brief Evaluate the scalar bound and apply the requested gauge policy.
+         * @details Collective. The initial reduction uses the uniform coefficient. Only a
+         * raise needs a cell field and its halo exchange. The view of the operator keeps its
+         * allocation. No additional exchange of this coefficient enters a time step.
          *
-         * The scalar bound is evaluated again with the stored coefficient, as
-         * \f$d_{\mathbf i}/(1/\chi^{-1}_{\mathbf i})\f$. In real arithmetic the result is one.
-         * The two rounded divisions can raise it above one by a few units in the last place.
-         * maxStableTimeStep() then returns the bound of the vacuum or a value below it by
-         * about half that relative amount, and ChdrSolver compares a step with this returned
-         * bound.
+         * Reuse the same d to evaluate the bound with the actual stored coefficient,
+         * \f$d_{\mathbf i}/(1/\chi^{-1}_{\mathbf i})\f$. In real arithmetic the result
+         * after a raise is one. The two rounded divisions can raise it above one by a few
+         * units in the last place. The step also has to satisfy the transverse bound.
          *
-         * Both reductions refuse a coefficient that is not positive and finite, on every rank.
-         * This includes a map that the uniform coefficient admits: for a permittivity near
-         * the square root of the largest double the stored reciprocal can round to a subnormal
-         * value whose reciprocal, which chi() returns, is infinite.
+         * The reductions refuse a nonpositive or nonfinite value on every rank. For example,
+         * the stored reciprocal can round to a subnormal value for which chi() is infinite.
          */
-        void raiseGaugeCoefficient(const material::MaterialOwner& owner,
-                                   const AJFourFieldsType& prototype) {
-            const auto inverseChi = owner.evaluate(
-                RaisedInverseChi{ScalarStiffnessBound(owner, operator_m.face_m), operator_m});
+        template <CellValue Majorant>
+        void selectGauge(const material::MaterialOwner& owner, GaugeCoefficient gauge,
+                         const AJFourFieldsType& prototype, Majorant d) {
+            scalarBound_m = scalarRatio(prototype, d);
+            if (gauge != GaugeCoefficient::RaisedForStability || scalarBound_m <= 1)
+                return;
+            const auto inverseChi = owner.evaluate(RaisedInverseChi<Majorant>{d, operator_m});
             operator_m.readInverseChiFrom(inverseChi->getView());
-            scalarBound_m       = evaluateScalarBound(owner, prototype);
+            scalarBound_m       = scalarRatio(prototype, d);
             largestLocalAlpha_m = largestPositive(prototype, LocalGaugeParameter{operator_m});
         }
 
         O1VSOperator operator_m;
-        double scalarBound_m, transverseBound_m, largestLocalAlpha_m;
+        double scalarBound_m = 1, transverseBound_m = 1, largestLocalAlpha_m;
+        std::unique_ptr<CoupledEffectiveSource> coupling_m;
         AJFourFieldsType effective_m;
     };
 }  // namespace chdr::solver

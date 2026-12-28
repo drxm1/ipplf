@@ -26,6 +26,9 @@ along x and y.
 Two Gauss-Legendre rules must give the same integral of the start on the standard box.
 With the dielectric, the gauge residual and the residual of Gauss's law of E25.meas08 must satisfy
 \f$\Gamma^{1/2} = -(G^1 - G^0)/h_t\f$ after one solve.
+A separate check drives a current impulse across a cell face cut by a dielectric sphere.
+With `TwoColor` and each gauge policy it checks the residuals after 1 and 32 solves,
+the energies after the first solve and the conservation of the vector potential energy.
 
 Set `exe` to the executable under the `bin/` folder of the build and `inputs` to the absolute
 path of this directory's `inputs/`. Run from a directory with space for the output.

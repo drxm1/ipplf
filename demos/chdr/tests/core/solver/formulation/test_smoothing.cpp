@@ -7,7 +7,13 @@
  * - DisabledTagAddsNothing: the tag Disabled gives the owner, the face permittivity and the
  *   time step of the constructor without a tag, also for a sampler without a position
  *   overload.
- * - NoCutCellIsDisabled: with both sides on cell faces, Diagonal has the bits of Disabled.
+ * - NoCutCellIsDisabled: with both sides on cell faces, Diagonal and TwoColor have the
+ *   bits of Disabled, even with an odd number of cells on a periodic axis. A cut on this
+ *   grid is refused for TwoColor.
+ * - CutWithoutFactor: a cut changes the diagonal B but has no factor.
+ * - CoupledFaceIsNotAScalar: the pointwise coefficient accessors refuse a coupled law.
+ *   Compare its B with the projected coefficients of an axis-parallel slab.
+ * - CoupledBounds: both time-step estimates on an ellipsoid, with both gauge policies.
  * - ScalarBoundOfShiftedSlab: the scalar bound of the solver and its time-step bound against
  *   a closed form for a slab normal to each axis, and the memory of the owner against that of
  *   Disabled.
@@ -46,6 +52,7 @@
 #include "core/material/Smoothing.h"
 #include "core/simulation/ChDRSimulationManager.h"
 #include "core/solver/BoxSetup.h"
+#include "tests/core/material/InterfaceMaps.h"
 #include "tests/core/material/UniformMap.h"
 
 namespace {
@@ -55,6 +62,7 @@ namespace {
     using material::test::UniformMap;
     using Diagonal = material::Smoothing<SmoothingTreatment::Diagonal>;
     using Disabled = material::Smoothing<SmoothingTreatment::Disabled>;
+    using TwoColor = material::Smoothing<SmoothingTreatment::TwoColor>;
     using Manager  = simulation::ChDRSimulationManager<>;
     using Slab     = material::TwoMaterialMap<material::PlanarSlab>;
 
@@ -148,19 +156,143 @@ namespace {
         EXPECT_NO_THROW(Manager(box(), UniformMap{2}, {}, Disabled{}));
     }
 
-    TEST(Smoothing, NoCutCellIsDisabled) {
-        Manager plain(box(), slab(4, 10)), tagged(box(), slab(4, 10), {}, Diagonal{});
+    /// A periodic axis with odd length needs no coloring if the slab lies on cell faces.
+    template <SmoothingTreatment Treatment>
+    void expectNoCuts() {
+        auto grid       = box();
+        grid.cells_m[1] = 9;
+        Manager plain(grid, slab(4, 10)),
+            tagged(grid, slab(4, 10), {}, material::Smoothing<Treatment>{});
         const auto& law = tagged.solver().materialLaw();
-        EXPECT_EQ(law.requested_m, SmoothingTreatment::Diagonal);
+        EXPECT_EQ(law.requested_m, Treatment);
         EXPECT_EQ(law.effective_m, SmoothingTreatment::Disabled);
         EXPECT_EQ(law.cells_m.cut_m, 0u);
         EXPECT_EQ(law.cells_m.flagged_m, 0u);
         EXPECT_EQ(law.scalarBound_m, 1);
+        EXPECT_EQ(law.transverseBound_m, 1);
+        EXPECT_EQ(tagged.solver().coupledAction(), nullptr);
         expectSameCenters(plain.material(), tagged.material());
         EXPECT_EQ(differingFaces(plain.material(), tagged.material()), 0u);
         EXPECT_EQ(plain.material().allocatedBytes(), tagged.material().allocatedBytes());
         EXPECT_EQ(plain.solver().getDt(), tagged.solver().getDt());
         EXPECT_EQ(plain.solver().maxStableTimeStep(), tagged.solver().maxStableTimeStep());
+    }
+
+    TEST(Smoothing, NoCutCellIsDisabled) {
+        expectNoCuts<SmoothingTreatment::Diagonal>();
+        expectNoCuts<SmoothingTreatment::TwoColor>();
+        auto grid       = box();
+        grid.cells_m[1] = 9;
+        EXPECT_THROW(Manager(grid, slab(4.3, 10), {}, TwoColor{}), std::invalid_argument);
+    }
+
+    /** @brief A cut cell can change the diagonal B without giving a factor.
+     * @details The plane through the cell centers gives a zero vector a of
+     * material::FactorVectors. The scale of the distance error after EDGE_HALVINGS is
+     * \f$2^{-40}h_x\f$. A jump of \f$2^{-14}\f$ exceeds JUMP_TOLERANCE and gives
+     * components of order \f$2^{-54}\f$ in \f$a\f$ (material::planeMeans()), below
+     * material::NEGLIGIBLE (\f$10^{-14}\f$). B on the y cell faces differs from HarmonicFace.
+     */
+    TEST(Smoothing, CutWithoutFactor) {
+        const auto map = slab(4.5, 10, 1 + 1. / 16384);
+        Manager plain(box(), map), tagged(box(), map, {}, TwoColor{});
+        EXPECT_EQ(tagged.material().effectiveTreatment(), SmoothingTreatment::TwoColor);
+        ASSERT_EQ(tagged.material().coupledAction(), nullptr);
+        EXPECT_EQ(tagged.solver().coupledAction(), nullptr);
+        std::uint64_t changed = differingFaces<1>(plain.material(), tagged.material());
+        MPI_Allreduce(MPI_IN_PLACE, &changed, 1, MPI_UINT64_T, MPI_SUM,
+                      tagged.material().layout().comm);
+        EXPECT_GT(changed, 0u);
+    }
+
+    /** @brief B and the projected law for an interface normal to x in cell layer 4.
+     * @details The cell faces normal to y or z have the area mean of the cut layer for
+     * both rules. At the lower x cell face the projected rule uses the inverse mean on
+     * the link between centers. B uses the phase at the cell face and the factor acts on
+     * the two normal components (material::projectedPermittivity(), material::planeMeans()).
+     */
+    void checkSlabFaces(const MaterialOwner& owner, const MaterialOwner& projected) {
+        const auto x = owner.layout().getLocalNDIndex()[0];
+        if (x.first() > 4 || x.last() < 4)
+            return;
+        for (unsigned d = 0; d < 3; ++d) {
+            const int i = 5 - x.first() - (d == 0);
+            double base, other;
+            Kokkos::deep_copy(base, Kokkos::subview(owner.diagonalFace(d), i, 1, 1));
+            Kokkos::deep_copy(other, Kokkos::subview(projected.diagonalFace(d), i, 1, 1));
+            if (d == 0) {
+                EXPECT_NE(base, other);
+            } else {
+                EXPECT_NEAR(base, other, 1e-11);
+            }
+        }
+    }
+
+    /// With a factor, neither one diagonal entry nor the three fields of B describe M.
+    TEST(Smoothing, CoupledFaceIsNotAScalar) {
+        Manager run(box(), slab(4.3, 10), {}, TwoColor{});
+        Manager projected(box(), slab(4.3, 10), {}, Diagonal{});
+        const auto& owner = run.material();
+        checkSlabFaces(owner, projected.material());
+        const auto* action = run.solver().coupledAction();
+        ASSERT_NE(action, nullptr);
+        EXPECT_EQ(action->base()[0].data(), owner.diagonalFace(0).data());
+        const auto blocks = action->black().extent(0) + action->white().extent(0);
+        const auto bytes  = blocks * sizeof(material::CoupledBlock)
+                           + action->activeFaces().extent(0) * sizeof(material::FaceIndex);
+        EXPECT_EQ(owner.allocatedBytes(), projected.material().allocatedBytes() + bytes);
+        EXPECT_THROW(material::facePermittivity<0>(owner), std::invalid_argument);
+        EXPECT_THROW(material::facePermittivity(owner), std::invalid_argument);
+    }
+
+    /** @brief Compare the bounds delivered to the solver with those of the action.
+     * @details At \f$\alpha=1\f$ the maximum of the local parameter after a raise equals
+     * the unraised scalar bound \f$\max(1,\max_i d_i/\varepsilon_i^2)\f$ in exact
+     * arithmetic (solver::GaugeCoefficient). The transverse bound is independent of it.
+     */
+    void expectCoupledBounds(ChDRFieldContainer& fields, const MaterialOwner& owner,
+                             solver::GaugeCoefficient gauge, double scalar, double transverse) {
+        solver::ChdrSolver<solver::StandardSolverPeriodic> state(
+            fields.getJ(), fields.getE(), fields.getB(), EBReconstructionConvention::R2,
+            SpatialDiscretization::Staggered, owner,
+            solver::FormulationParameters{solver::MaterialFormulation::O1VS, 1, gauge});
+        state.initialize();
+        const auto& law       = state.materialLaw();
+        const double expected = gauge == RAISED ? 1 : scalar;
+        EXPECT_DOUBLE_EQ(law.scalarBound_m, expected);
+        EXPECT_DOUBLE_EQ(law.largestLocalAlpha_m, gauge == RAISED ? scalar : 1.);
+        EXPECT_DOUBLE_EQ(law.transverseBound_m, transverse);
+        const double vacuum = solver::maxStableTimeStep(fields.getHr(), solver::Stencil::Standard);
+        EXPECT_DOUBLE_EQ(state.maxStableTimeStep(),
+                         vacuum / std::sqrt(std::max(expected, transverse)));
+        EXPECT_FALSE(state.admitsTimeStep(state.maxStableTimeStep()));
+    }
+
+    /** @brief The two bounds of the ellipsoid differ from those of its diagonal B alone.
+     * @details Every entry of B for this map is at least one apart from rounding, since
+     * coupledBase() averages two means of permittivities of at least one. B alone would
+     * therefore give a transverse bound of one. This checks the choice in O1VSUpdate.
+     * See test_scalar_bound.cpp and test_transverse_bound.cpp for the two majorants.
+     */
+    TEST(Smoothing, CoupledBounds) {
+        using namespace material::test;
+        auto fields = makeGrid(0, std::array{true, true, true});
+        initializeFieldStorage(fields);
+        const MaterialOwner owner(fields.getMesh(), fields.getFL(), InterfaceMap{Body::Ellipsoid},
+                                  TwoColor{});
+        ASSERT_NE(owner.coupledAction(), nullptr);
+        const auto& action = *owner.coupledAction();
+        const auto& level  = fields.getJ();
+        const solver::O1VSOperator op(level, owner, 1);
+        const double scalar = solver::largestPositive(
+            level, solver::RatioToChi{solver::CoupledStiffnessBound(owner, action), op});
+        const double base = solver::largestPositive(
+            level, solver::RatioToChi{solver::ScalarStiffnessBound(owner, action.base()), op});
+        const double transverse = solver::coupledTransverseBound(owner, action);
+        EXPECT_GT(scalar, base);
+        EXPECT_GT(transverse, 1.);
+        for (auto policy : {UNIFORM, RAISED})
+            expectCoupledBounds(fields, owner, policy, scalar, transverse);
     }
 
     /** @brief The scalar bound of a slab with one cut side, normal to one axis, in closed form.

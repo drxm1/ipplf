@@ -40,7 +40,7 @@ namespace chdr::diagnostics {
 
         /** @brief Refuse a MaterialOwner whose permittivity is not the one that the O1-VS
          * update of the solver reads.
-         * @details The sum takes \f$\varepsilon_d\f$ from the owner and the fields from the
+         * @details A diagonal law takes \f$\varepsilon_d\f$ from the owner and the fields from the
          * solver. With another owner it would weight the fields of one material with the
          * permittivity of another, without notice. The comparison is that of two allocations:
          * the cell permittivity of the owner and the one that ChdrSolver::o1vsOperator()
@@ -57,6 +57,17 @@ namespace chdr::diagnostics {
             if (owner.epsilon().data() != state.o1vsOperator(state.A_n).epsilon_m.data())
                 throw std::invalid_argument(
                     "Aligned field energy requires the MaterialOwner of the solver");
+        }
+
+        /// Twice the time-aligned energy per cell volume for a diagonal material law.
+        inline double diagonalSum(const Kokkos::Array<material::ScalarFieldConstView, 3>& weights,
+                                  const EMFieldsType& electric, const EMFieldsType& magnetic) {
+            const Reduction reduction{electric.getView(), magnetic.getView(), weights};
+            double local = 0, total = 0;
+            Kokkos::parallel_reduce("Time-aligned field energy", electric.getFieldRangePolicy(),
+                                    reduction, local);
+            MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, electric.getLayout().comm);
+            return total;
         }
 
         /// Sum \f$E_d(ME)_d+\overline B_d^{\,2}\f$ at the component positions of one owned
@@ -103,12 +114,12 @@ namespace chdr::diagnostics {
     /** @brief Estimate total electromagnetic energy from the reconstructed staggered fields.
      * @details In normalized units with unit permeability, this approximates the continuum
      * energy [ellingson2020ElectromagneticsVol2, section 3.1, Eqs. (3.20), (3.22)] by
-     * \f[W_h=\frac{\Delta V}{2}\sum_{\mathrm{owned},d}\varepsilon_d E_d^2
+     * \f[W_h=\frac{\Delta V}{2}\sum_{\mathrm{owned},d}E_d(ME)_d
      *       +\frac{\Delta V}{2}\sum_{\mathrm{owned},d}\overline B_d^{\,2},
      *       \qquad\Delta V=h_xh_yh_z.\f]
-     * Electric components occupy positive cell faces; magnetic components occupy edges
-     * (LevelContract). Each square is sampled at its own component position, with harmonic
-     * face permittivity at the electric position. These are separate volume sums combined
+     * Electric components occupy positive cell faces and magnetic components edges
+     * (LevelContract). For a diagonal matrix M the electric term is
+     * \f$\varepsilon_d E_d^2\f$. These are separate volume sums combined
      * in one loop, not a local energy density at a common point. Component-wise staggered
      * sums follow the discrete-inner-product construction in
      * [sakkaplangkul2021YeeDispersiveMedia, section 3, Eq. (30)]. No spatial interpolation occurs.
@@ -124,8 +135,8 @@ namespace chdr::diagnostics {
      * @param state A ChdrSolver in the staggered reading with R2, its fields reconstructed for
      * the current state. Every rank of its layout calls this function.
      * @param owner The solver's MaterialOwner. For a solver with the O1-VS update another owner
-     * is refused (alignedEnergyDetail::requireOwnerOfUpdate()). Its harmonic face
-     * permittivities are derived on the first call (collective) and cached.
+     * is refused (alignedEnergyDetail::requireOwnerOfUpdate()). For a diagonal law the
+     * owner supplies the face permittivities. The solver supplies the coupled law.
      * @return \f$W_h\f$, identical on every rank.
      * @throws std::invalid_argument If the fields are not staggered R2 fields, or if the owner
      * is not the one of an O1-VS solver.
@@ -136,14 +147,13 @@ namespace chdr::diagnostics {
             || state.ebReconstructionConvention() != EBReconstructionConvention::R2)
             throw std::invalid_argument("Aligned field energy requires staggered R2 fields");
         alignedEnergyDetail::requireOwnerOfUpdate(state, owner);
-        const alignedEnergyDetail::Reduction reduction{state.electricField().getView(),
-                                                       state.magneticField().getView(),
-                                                       material::facePermittivity(owner)};
-        double local = 0, total = 0;
-        Kokkos::parallel_reduce("Time-aligned field energy", state.A_n.getFieldRangePolicy(),
-                                reduction, local);
-        MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, state.A_n.getLayout().comm);
-        const auto h = state.A_n.get_mesh().getMeshSpacing();
+        const auto& electric = state.electricField();
+        const auto& magnetic = state.magneticField();
+        const auto* action   = state.coupledAction();
+        const double total   = action ? alignedEnergyDetail::coupledSum(*action, electric, magnetic)
+                                      : alignedEnergyDetail::diagonalSum(
+                                          material::facePermittivity(owner), electric, magnetic);
+        const auto h         = state.A_n.get_mesh().getMeshSpacing();
         return 0.5 * h[0] * h[1] * h[2] * total;
     }
 }  // namespace chdr::diagnostics

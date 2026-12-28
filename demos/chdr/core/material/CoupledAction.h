@@ -3,6 +3,8 @@
  * inverse.
  */
 #pragma once
+#include <cstdint>
+
 #include "core/material/MaterialOwner.h"
 
 namespace chdr::material {
@@ -143,6 +145,12 @@ namespace chdr::material {
         const Blocks& black() const { return black_m; }
         /// The factors of H on this rank, as black() for the white cells.
         const Blocks& white() const { return white_m; }
+
+        /// Bytes of the factors and active cell faces on this rank. MaterialOwner counts B.
+        std::uint64_t factorBytes() const {
+            return (black_m.span() + white_m.span()) * sizeof(CoupledBlock)
+                   + active_m.span() * sizeof(FaceIndex);
+        }
 
         /** @brief Replace \f$BF\f$ by \f$MF\f$, or \f$B^{-1}F\f$ by \f$M^{-1}F\f$.
          * @details Three passes, black, white, black, each after a halo exchange. A cell face

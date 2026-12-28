@@ -161,6 +161,15 @@ namespace chdr::diagnostics {
             return total;
         }
 
+        /// The sums of the two invariants for a diagonal material law, over all ranks.
+        inline Sums diagonalSums(const O1VSOperator& current, const O1VSOperator& previous,
+                                 const AJFourFieldsType& level, double dt) {
+            Sums local;
+            Kokkos::parallel_reduce("O1-VS potential energy", level.getFieldRangePolicy(),
+                                    Reduction{current, previous, dt}, local);
+            return combine(local, level.getLayout().comm);
+        }
+
         /// The forward gradient of the scalar component of a potential level on the positive
         /// cell faces of one owned cell.
         struct ScalarGradient {
@@ -309,11 +318,11 @@ namespace chdr::diagnostics {
      * their halos valid. Every rank of its layout calls this function.
      * @return The two invariants with their vacuum/dielectric split, their cancellation scales
      * and their time labels, identical on every rank.
-     * @details The face permittivities, the reciprocal of \f$\chi\f$, the cell permittivity of
-     * the split into vacuum and dielectric and the mesh spacing all come from the solver
-     * (ChdrSolver::o1vsOperator()), so the sums use the coefficients of the update.
-     * No fields are copied to host: only twelve compensated reduction
-     * scalars cross MPI. Region membership follows the cell-centre, face and edge rule in
+     * @details The matrix M, the reciprocal of \f$\chi\f$, the cell permittivity and the
+     * mesh spacing come from ChdrSolver::o1vsOperator() and ChdrSolver::coupledAction().
+     * For a law with factors coupledSums() exchanges the three products. Both paths
+     * combine twelve compensated reduction scalars per rank. Region membership follows
+     * the cell, cell-face and edge rule in
      * Reduction. A positive initial total is required before forming relative drift; an
      * identically zero scalar invariant is reported without normalization.
      */
@@ -322,14 +331,14 @@ namespace chdr::diagnostics {
         if (!solver.hasMaterial()
             || solver.formulationParameters().formulation_m != MaterialFormulation::O1VS)
             throw std::invalid_argument("Potential energy requires the O1-VS formulation");
-        const double dt = solver.getDt();
-        const energyDetail::Reduction reducer{solver.o1vsOperator(solver.A_n),
-                                              solver.o1vsOperator(solver.A_nm1), dt};
-        energyDetail::Sums local;
-        Kokkos::parallel_reduce("O1-VS potential energy", solver.A_n.getFieldRangePolicy(), reducer,
-                                local);
-        const auto sum      = energyDetail::combine(local, solver.A_n.getLayout().comm);
-        const auto h        = reducer.current_m.spacing_m;
+        const double dt     = solver.getDt();
+        const auto current  = solver.o1vsOperator(solver.A_n),
+                   previous = solver.o1vsOperator(solver.A_nm1);
+        const auto* action  = solver.coupledAction();
+        const auto sum      = action
+                                  ? energyDetail::coupledSums(current, previous, *action, solver.A_n, dt)
+                                  : energyDetail::diagonalSums(current, previous, solver.A_n, dt);
+        const auto h        = current.spacing_m;
         const double factor = 0.5 * h[0] * h[1] * h[2], time = solver.completedSolves() * dt;
         return {{factor * sum.value(0), factor * sum.value(1), factor * sum.value(4)},
                 {factor * sum.value(2), factor * sum.value(3), factor * sum.value(5)},

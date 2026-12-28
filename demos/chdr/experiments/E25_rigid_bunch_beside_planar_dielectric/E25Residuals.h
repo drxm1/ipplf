@@ -5,20 +5,19 @@
  * \f[
  *   C_{\mathbf i}^{n-1} = \frac{\rho_{\mathbf i}^{n-1/2} - \rho_{\mathbf i}^{n-3/2}}{h_t}
  *     + \sum_d (D_d^-J_d^{n-1})_{\mathbf i},\quad
- *   G_{\mathbf i}^n = \sum_d (D_d^-(\varepsilon_dA_d^n))_{\mathbf i}
+ *   G_{\mathbf i}^n = \sum_d (D_d^-(MA^n)_d)_{\mathbf i}
  *     + \chi_{\mathbf i}\frac{\phi_{\mathbf i}^{n+1/2} - \phi_{\mathbf i}^{n-1/2}}{h_t},\quad
- *   \Gamma_{\mathbf i}^{n-1/2} = \sum_d (D_d^-(\varepsilon_dE_d^{n-1/2}))_{\mathbf i}
- *     - \rho_{\mathbf i}^{n-1/2},
+ *   \Gamma_{\mathbf i}^{n-1/2} = \sum_d (D_d^-(ME^{n-1/2})_d)_{\mathbf i}
+ *     - \rho_{\mathbf i}^{n-1/2}.
  * \f]
- * E24.typ, Eq. (E24-continuity), and E25.typ, Eq. (E25-medium-residuals). \f$\varepsilon_d\f$
- * is the positive cell-face permittivity and \f$\chi\f$ the gauge coefficient of the O1VS
- * update, \f$\chi = \varepsilon^2\f$ for \f$\alpha = 1\f$ and the uniform gauge coefficient
- * (solver::GaugeCoefficient). Both come from the solver (ChdrSolver::o1vsOperator()), so the
- * residuals measure the evolved equations. The sum \f$\sum_d D_d^-\f$ of backward differences
- * over the components on the positive faces is the divergence of the staggered placement
- * [ryu2016potentialfdtd, Appendix A, Eqs. (20), (23)]. Each residual R is a sum of
- * terms, and its scale S is the sum of the magnitudes of the terms, with their factors
- * \f$\varepsilon_d\f$ and \f$\chi\f$. diagnostics::reduceResidual() gives
+ * These are E24.typ, Eq. (E24-continuity), and E25.typ, Eq. (E25-medium-residuals),
+ * with the matrix M on the cell faces and the gauge coefficient \f$\chi\f$ of the solver
+ * (ChdrSolver::o1vsOperator(), ChdrSolver::coupledAction()). In E25 M is diagonal and
+ * \f$\chi=\varepsilon^2\f$. The sum of the backward differences over the components on
+ * the positive cell faces is the divergence of the staggered placement
+ * [ryu2016potentialfdtd, Appendix A, Eqs. (20), (23)]. For a law with factors,
+ * CoupledResiduals.h gives the two products and the scale of each formula. Each component
+ * of a product enters the scale as one term. diagnostics::reduceResidual() gives
  * \f$r_\max = \max\lvert R\rvert/\max S\f$ and the norms \f$(\sum R^2)^{1/2}\f$ and
  * \f$(\sum S^2)^{1/2}\f$ over all ranks. e24::residualRow() forms their quotient \f$r_2\f$
  * (E24.typ, Eq. (E24-residual-metrics)), and e24::writeResiduals() writes the rows.
@@ -40,6 +39,8 @@
 #include "core/solver/formulation/O1VSOperator.h"
 #include "experiments/E24_rigid_bunch_in_vacuum/E24Measurements.h"
 #include "experiments/E25_rigid_bunch_beside_planar_dielectric/E25Setup.h"
+#include "opt-in/diagnostics/CoupledProduct.h"
+#include "opt-in/diagnostics/CoupledResiduals.h"
 #include "opt-in/diagnostics/MonitorExpressions.h"
 
 namespace chdr::experiments::e25 {
@@ -176,11 +177,11 @@ namespace chdr::experiments::e25 {
         }
     };
 
-    /// The gauge residual of the solver's state, with the coefficients of its update;
-    /// synchronizes the halo of A_n.
+    /// Gauge residual for a diagonal law. For a coupled law use Residuals::evaluate().
     inline GaugeFormula gaugeFormula(Solver& solver) {
+        const auto op = pointwiseOperator(solver);
         solver.A_n.fillHalo();
-        return {solver.o1vsOperator(solver.A_n), solver.A_nm1.getView(), 1.0 / solver.getDt()};
+        return {op, solver.A_nm1.getView(), 1.0 / solver.getDt()};
     }
 
     /** @brief \f$\Gamma_{\mathbf i}^{n-1/2}\f$ with its scale, from the electric field and the
@@ -197,13 +198,12 @@ namespace chdr::experiments::e25 {
         }
     };
 
-    /// The residual of Gauss's law for the electric field of the solver and the given charge,
-    /// with the face permittivities \f$\varepsilon_d\f$ of the solver's update; synchronizes the
-    /// halo of the electric field.
+    /// Gauss residual for a diagonal law. For a coupled law use Residuals::evaluate().
     inline GaussFormula gaussFormula(Solver& solver, AJFourFieldsType& charge) {
+        const auto op  = pointwiseOperator(solver);
         auto& electric = solver.electricField();
         electric.fillHalo();
-        return {electric.getView(), charge.getView(), solver.o1vsOperator(solver.A_n).face_m,
+        return {electric.getView(), charge.getView(), op.face_m,
                 electric.get_mesh().getMeshSpacing()};
     }
 
@@ -215,7 +215,8 @@ namespace chdr::experiments::e25 {
      * index -1, whose charge \f$\rho^{-1/2}\f$ belongs to \f$\Gamma^{-1/2}\f$, and \f$C\f$
      * does not exist (as E24.meas01, e24::Residuals).
      * The two formulas take the coefficients from the solver at every call of evaluate(), and
-     * this class keeps none of them.
+     * this class keeps none of them. For a law with factors the two measurements share
+     * one field on the cell faces. Call evaluate() with the solver of construction.
      */
     class Residuals {
     public:
@@ -225,6 +226,8 @@ namespace chdr::experiments::e25 {
             requireInteriorCells(solver.A_n);
             previous_m.initialize(solver.sourceField().get_mesh(),
                                   solver.sourceField().getLayout());
+            if (solver.coupledAction())
+                product_m.initialize(solver.A_n.get_mesh(), solver.A_n.getLayout());
         }
 
         std::vector<ResidualRow> evaluate(Solver& solver) {
@@ -237,23 +240,48 @@ namespace chdr::experiments::e25 {
                     "continuity", solver.labelTime(Quantity::Current, live),
                     continuityMetrics(solver.sourceField(), previous_m, solver.getDt())));
             rows.push_back(e24::residualRow("gauge", solver.labelTime(Quantity::VectorPotential, n),
-                                            interiorResidual(solver.A_n, gaugeFormula(solver))));
+                                            gaugeMetrics(solver)));
             rows.push_back(gauss(solver, n, live, n == 0 ? previous_m : solver.sourceField()));
             return rows;
         }
 
     private:
-        /// \f$\Gamma^{n-1/2}\f$ with the charge of the source index `live`; refuse other times.
+        /// The gauge residual uses the vector potential of the current slot.
+        diagnostics::ResidualMetrics gaugeMetrics(Solver& solver) {
+            const auto* action = solver.coupledAction();
+            if (!action)
+                return interiorResidual(solver.A_n, gaugeFormula(solver));
+            solver.A_n.fillHalo();
+            const auto op = solver.o1vsOperator(solver.A_n);
+            diagnostics::potentialProduct(*action, op.potential_m, product_m);
+            return interiorResidual(solver.A_n, diagnostics::CoupledGaugeFormula{
+                                                    op, product_m.getView(), solver.A_nm1.getView(),
+                                                    1.0 / solver.getDt()});
+        }
+
+        /// The divergence of ME reads no ghost beyond a Mur face on the mask of E25.meas08.
+        diagnostics::ResidualMetrics gaussMetrics(Solver& solver, AJFourFieldsType& charge) {
+            auto& electric     = solver.electricField();
+            const auto* action = solver.coupledAction();
+            if (!action)
+                return interiorResidual(electric, gaussFormula(solver, charge));
+            Kokkos::deep_copy(product_m.getView(), electric.getView());
+            action->apply(material::MaterialProduct::Permittivity, product_m);
+            return interiorResidual(
+                electric, diagnostics::CoupledGaussFormula{product_m.getView(), charge.getView(),
+                                                           electric.get_mesh().getMeshSpacing()});
+        }
+
+        /// \f$\Gamma^{n-1/2}\f$ with the charge of the source index live. Refuse other times.
         ResidualRow gauss(Solver& solver, long long n, long long live, AJFourFieldsType& charge) {
             const double time = solver.labelTime(Quantity::Electric, n);
             if (solver.labelTime(Quantity::Charge, live) != time)
                 throw std::logic_error("E25 Gauss residual needs the charge at the field time");
-            return e24::residualRow(
-                "gauss", time,
-                interiorResidual(solver.electricField(), gaussFormula(solver, charge)));
+            return e24::residualRow("gauss", time, gaussMetrics(solver, charge));
         }
 
         SourceWriter writer_m;
         AJFourFieldsType previous_m;
+        material::FaceField product_m;
     };
 }  // namespace chdr::experiments::e25

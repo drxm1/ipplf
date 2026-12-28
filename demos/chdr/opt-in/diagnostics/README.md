@@ -464,7 +464,8 @@ summands it allocates
 ## Potential invariants (`FieldEnergy.h`)
 
 `potentialEnergy(solver)` returns an `EnergyRecord` with the vector invariant \f$W_A\f$
-(`vector_m`) and the scalar invariant \f$W_\Phi\f$ (`scalar_m`) of the O1-VS update. With \f$a\f$,
+(`vector_m`) and the scalar invariant \f$W_\Phi\f$ (`scalar_m`) of the O1-VS update.
+For a pointwise material law, with \f$a\f$,
 \f$b\f$ the vector parts and \f$\phi\f$, \f$\phi'\f$ the scalar parts of `A_n` and `A_nm1`,
 \f[W_A=\frac{\Delta V}{2}\sum_{\mathrm{owned}}\Bigl[\sum_d\varepsilon_d\Bigl(\frac{a_d-b_d}{\Delta t}\Bigr)^2
    +\sum_d(C_ha)_d(C_hb)_d+\frac{g(a)\,g(b)}{\chi}\Bigr],\f]
@@ -518,19 +519,17 @@ rank. Compensation reduces, but does not remove, the dependence on the partition
 
 `potentialEnergy` throws `std::invalid_argument` unless the solver uses `MaterialFormulation::O1VS`,
 which requires the Standard stencil, the staggered reading and R2. Both potential slots need
-valid halos. The function takes no `MaterialOwner`: the face permittivities, the reciprocal of
-\f$\chi\f$, the cell permittivity of the split into vacuum and dielectric and the mesh spacing
-come from `ChdrSolver::o1vsOperator`, which returns the coefficients that the O1-VS update reads.
-The sums therefore cannot use the coefficients of another material. The call allocates no field.
-It launches one device reduction over owned cells, copies no field to the host and makes one
-`MPI_Allgather`.
+valid halos. The function takes the law from `ChdrSolver::o1vsOperator()` and
+`ChdrSolver::coupledAction()`. It uses one device reduction over owned cells and one
+`MPI_Allgather`. With a diagonal law it allocates no field. For a coupled law see
+“Measurements with a coupled permittivity matrix” below.
 
 ## Aligned field energy (`AlignedFieldEnergy.h`)
 
 `alignedFieldEnergy(solver, owner)` approximates the electromagnetic energy at one time,
 \f$\tfrac12\int(\varepsilon\lvert\mathbf E\rvert^2+\lvert\mathbf B\rvert^2)\,dV\f$ in normalized
 units with unit permeability [ellingson2020ElectromagneticsVol2, section 3.1, Eqs. (3.20),
-(3.22)], by
+(3.22)], for a diagonal material law by
 \f[W_h=\frac{\Delta V}{2}\sum_{\mathrm{owned},d}\varepsilon_dE_d^2
    +\frac{\Delta V}{2}\sum_{\mathrm{owned},d}\overline B_d^{\,2}.\f]
 \f$W_h\f$ is the quantity to compare with a field energy; \f$W_A\f$ is the quantity that the
@@ -556,11 +555,11 @@ The function throws `std::invalid_argument` unless the solver uses the staggered
 it does not require O1-VS. The fields must be reconstructed for the current state, and `owner`
 must be the solver's material. For a solver with O1-VS the function checks this and throws
 `std::invalid_argument` for another owner: it compares the allocation of the owner's cell
-permittivity with the one that the update holds. A solver with the Homogeneous update or without
-a material has no such allocation, and there the owner is not checked. The first request of a
-face-permittivity field from
-`owner` is collective and allocates it; later requests use the cache. The call launches one
-plain-sum reduction and one `MPI_Allreduce` and returns the same value on every rank. Its
+permittivity with the one that the update holds. The solver supplies the coupled law.
+For a diagonal law the function reads the face permittivities from the owner.
+The first request of a harmonic coefficient is collective and allocates it.
+The call launches one plain-sum reduction and one `MPI_Allreduce` and returns the same value on
+every rank. Its
 summation order is not fixed, so the last bits can depend on the decomposition (deduction from
 [mpi2023Standard41, section 6.9.1]).
 
@@ -578,8 +577,8 @@ A smoothing treatment can couple the cell faces of a cut cell. The permittivity 
 symmetric positive definite matrix \f$M=B^{1/2}SHSB^{1/2}\f$ of `material::CoupledAction`
 (`core/material/CoupledAction.h`), with a diagonal \f$B\f$ and at most one factor per cut cell.
 The pointwise product \f$\varepsilon_dF_d\f$ of the sections above becomes the product
-\f$MF\f$. The functions of this section evaluate the same quantities with this product. Only
-tests call them.
+\f$MF\f$. Both energies and the residual evaluator of E25 and E28 use these products when
+`ChdrSolver::coupledAction()` is non-null.
 
 `potentialProduct(action, potential, product)` writes \f$Ma\f$ for the vector part \f$a\f$ of a
 potential level, and `velocityProduct(action, now, before, dt, product)` writes \f$Mv\f$ for
@@ -639,8 +638,9 @@ time-aligned magnetic field \f$\overline B\f$ of the section above.
 
 `coupledSums()` allocates three face fields for \f$Ma\f$, \f$Mv\f$ and \f$MD^+\phi'\f$ and
 releases them on return. With factors each product makes four halo exchanges of a field with
-three components, and one without. All functions of this section are collective, also on a
-rank without a factor.
+three components. The aligned energy uses one temporary field for the product with E.
+The residual evaluator of E25 and E28 reuses one field for the products with A and E.
+The products and reductions are collective, also on a rank without a factor.
 
 ## Tests
 

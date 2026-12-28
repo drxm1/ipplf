@@ -36,6 +36,9 @@ namespace chdr::output {
          * flagged_cells and margin_cells are the numbers of material::InterfaceCounts over all
          * ranks. They are written only if a treatment was requested: without one no interface
          * was looked for, and a zero would say that the body cuts no cell.
+         * For a requested TwoColor, coupled_permittivity is one if the update uses factors
+         * and zero if the diagonal alone describes the material law. A cut cell need not
+         * give a factor (material::FactorVectors).
          *
          * scalar_bound and transverse_bound are written for O1-VS only. Each is an upper bound
          * of the largest squared frequency of the scalar or of the transverse equation,
@@ -59,6 +62,8 @@ namespace chdr::output {
             const auto& law             = state.materialLaw();
             node["smoothing_requested"] = material::smoothingTreatmentName(law.requested_m);
             node["smoothing"]           = material::smoothingTreatmentName(law.effective_m);
+            if (law.requested_m == material::SmoothingTreatment::TwoColor)
+                node["coupled_permittivity"] = state.coupledAction() ? 1 : 0;
             if (law.requested_m != material::SmoothingTreatment::Disabled) {
                 node["cut_cells"]     = static_cast<conduit_uint64>(law.cells_m.cut_m);
                 node["flagged_cells"] = static_cast<conduit_uint64>(law.cells_m.flagged_m);

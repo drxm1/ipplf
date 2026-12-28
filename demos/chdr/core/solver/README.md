@@ -308,7 +308,10 @@ objects and functions (`opt-in/diagnostics/README.md`).
 
 ## Effective source with a coupled permittivity matrix
 
-Only the formulation tests call `CoupledEffectiveSource`.
+With `Smoothing<SmoothingTreatment::TwoColor>` the owner builds B and the
+factors of the coupled matrix (`core/material/CoupledSetup.h`).
+If any rank has a factor, `O1VSUpdate` first forms the source for B.
+It adds the remaining terms before calling the same Standard recurrence.
 `formulation/CoupledEffectiveSource.h` gives the terms of the O1-VS source
 that remain after the update with the diagonal B of the factorization.
 It forms the differences between the full and the diagonal products on the
@@ -322,6 +325,20 @@ active cell face of this rank. The field exchanges its halo eleven times per
 step. Each product needs three exchanges for the factors. The two forward
 products each need one more before the divergence. Every rank of a coupled
 law participates, including a rank without an active cell face.
+
+With no factor on any rank, the update uses B alone. A cut can still change B.
+With no cut outside the margin of an open axis, the effective treatment is
+`Disabled`. The owner then allocates no smoothing coefficients, and an odd
+number of cells on a periodic axis is admitted. With any such cut `TwoColor`
+needs an even number on every periodic axis. When `TwoColor` was requested,
+`coupled_permittivity` in the run record is one if at least one factor acts
+and zero otherwise.
+
+For a coupled law, `ChdrSolver::o1vsOperator()` gives B in `face_m`.
+Use `ChdrSolver::coupledAction()` for a product with the full permittivity
+matrix or its inverse. A null pointer means that one coefficient per cell
+face suffices. The update retains its coefficient views if the owner goes
+out of scope. The mesh and layout must outlive the solver.
 
 ## Time step
 
@@ -342,13 +359,16 @@ experiments that set a step at or above the bound on purpose.
 safety factor or a step from the unchecked entry point, and the run record
 writes it beside the bound (`time_step_selection`, `time_step_bound`).
 
-With the smoothing treatment `Diagonal` (`core/material/Smoothing.h`) the face
-permittivity of O1-VS beside a cut cell is the projected one, and the vacuum
-bound is not sufficient for every map. `O1VSUpdate::maxStableTimeStep()`
-divides it by \f$\sqrt{\max(\beta,\beta_T)}\f$. \f$\beta\f$ is the larger of
-one and the largest ratio of the cellwise bound of the scalar stiffness
-(`ScalarStiffnessBound.h`) to the gauge coefficient \f$\chi\f$. \f$\beta_T\f$
-is the larger of one and the largest reciprocal face permittivity. Both are
+With either smoothing treatment the vacuum time step can be too large.
+`O1VSUpdate::maxStableTimeStep()` divides the vacuum bound by
+\f$\sqrt{\max(\beta,\beta_T)}\f$. The scalar bound \f$\beta\f$ is the larger of
+one and the largest ratio of the cellwise bound of the scalar stiffness to
+the gauge coefficient \f$\chi\f$. For a diagonal law `ScalarStiffnessBound`
+supplies the numerator and \f$\beta_T\f$ is the larger of one and the largest
+reciprocal face permittivity. For a coupled law `CoupledStiffnessBound`
+supplies the numerator. `coupledTransverseBound()` bounds the transverse
+frequencies by products with the absolute values of the inverse factors.
+Both bounds are
 deductions from the eigenvalue condition of the leapfrog scheme
 [kreiss2002SecondOrderWave, section 2, text after Eq. (2.9), p. 1945] for a
 periodic box, written out at that function. They bound the nonzero
@@ -383,8 +403,10 @@ A start that is made for the other coefficient leaves a gauge residual that
 travels as a scalar wave (deduction in
 `tests/core/solver/formulation/test_smoothing_residuals.cpp`). The solver
 stores one cell field of \f$\chi^{-1}\f$ for this policy, and only if a cell
-needs a raise. A cell whose six cell faces have the harmonic mean is never
-raised, which includes the two outermost layers of an open axis. The run
+needs a raise. Raising the coefficient leaves the transverse limit unchanged.
+A cell whose six cell faces have the harmonic mean and belong to no factor
+keeps its original coefficient. This includes the two outermost layers of
+an open axis. The run
 record writes the policy and the largest local parameter
 (`gauge_coefficient`, `local_alpha_max`).
 

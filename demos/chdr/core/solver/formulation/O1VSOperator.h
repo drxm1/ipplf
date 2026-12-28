@@ -3,6 +3,7 @@
  */
 #pragma once
 #include "core/base/FieldContainer.h"
+#include "core/material/CoupledAction.h"
 #include "core/material/O1VSCoefficients.h"
 
 namespace chdr::solver {
@@ -12,13 +13,15 @@ namespace chdr::solver {
      * p. 3]. Here \f$\mu=1\f$, and \f$\alpha\f$ is FormulationParameters::alpha_m.
      * - Uniform: \f$\chi_{\mathbf i}=\alpha\varepsilon_{\mathbf i}^2\f$ in every cell.
      * - RaisedForStability: \f$\chi_{\mathbf i}=\max(\alpha\varepsilon_{\mathbf i}^2,
-     *   d_{\mathbf i})\f$ with the majorant d of ScalarStiffnessBound. This is Chew's
+     *   d_{\mathbf i})\f$ with the majorant d of ScalarStiffnessBound or
+     *   CoupledStiffnessBound. This is Chew's
      *   coefficient with the local parameter \f$\alpha_{\mathbf i}=\max(\alpha,
      *   d_{\mathbf i}/\varepsilon_{\mathbf i}^2)\f$, so \f$\alpha\f$ is a lower bound of the
      *   local parameter. The scalar bound of O1VSUpdate is then one up to rounding, and with
      *   the treatment Diagonal its time-step bound is that of the vacuum up to the same
-     *   rounding (O1VSUpdate::raiseGaugeCoefficient()). A cell whose six cell faces have the
-     *   harmonic mean has
+     *   rounding (O1VSUpdate::selectGauge()). With factors the transverse bound
+     *   \f$\beta_T\f$ can still exceed one, so the step can remain below the vacuum
+     *   limit. A cell whose six cell faces have the harmonic mean and belong to no factor has
      *   \f$d_{\mathbf i}=\varepsilon_{\mathbf i}\le\alpha\varepsilon_{\mathbf i}^2\f$, and
      *   the update reads for it the reciprocal of the uniform coefficient in its bits.
      *   Without a smoothing treatment in effect this is every cell, and the two policies are
@@ -55,11 +58,15 @@ namespace chdr::solver {
         return "unknown";
     }
 
-    /** @brief Read one potential level and immutable face and cell-centre coefficients.
-     * @details Components 1--3 lie on positive faces; component zero lies at cell centres.
-     * With backward divergence G, this evaluates \f$g=G(\varepsilon A)\f$,
-     * \f$\gamma=G(A)\f$ and the gauge coefficient \f$\chi\f$ of the selected GaugeCoefficient
-     * [chew2014generalizedgauge, Eqs. (15)--(18)].
+    /** @brief Read one potential level, diagonal cell-face weights and cell coefficients.
+     * @details Components 1 to 3 lie on positive cell faces and component zero at cell centers.
+     * With backward divergence D and diagonal B in face_m, this evaluates
+     * \f$g=D(BA)\f$, \f$\gamma=D(A)\f$ and the gauge coefficient \f$\chi\f$ of the
+     * selected GaugeCoefficient [chew2014generalizedgauge, Eqs. (15)-(18)].
+     * For a law with factors the vector reciprocals, g(), scalarCorrection() and
+     * curlCorrection() describe the diagonal part alone. CoupledEffectiveSource adds the
+     * remaining terms to the update. A measurement of a product with M then needs
+     * ChdrSolver::coupledAction() too.
      * Views own allocation references; mesh/layout and synchronized one-cell halos
      * must remain valid. Mixed-sign edge reads need no extra scratch or exchange.
      * A measurement obtains this value from ChdrSolver::o1vsOperator(). It then reads the
@@ -67,6 +74,8 @@ namespace chdr::solver {
      */
     struct O1VSOperator {
         AJFourFieldsType::view_type::const_type potential_m;
+        /// B on the positive cell faces. A full product also needs coupledAction() of the
+        /// solver if the law has factors.
         Kokkos::Array<material::ScalarFieldConstView, 3> face_m;
         /// \f$\chi^{-1}\f$ is the product of this cell field and inverseChiFactor_m.
         material::ScalarFieldConstView inverseChiField_m;
@@ -81,7 +90,8 @@ namespace chdr::solver {
         O1VSOperator(const AJFourFieldsType& potential, const material::MaterialOwner& owner,
                      double alpha)
             : potential_m(potential.getView())
-            , face_m(material::facePermittivity(owner))
+            , face_m(owner.coupledAction() ? owner.coupledAction()->base()
+                                           : material::facePermittivity(owner))
             , inverseChiField_m(owner.derive(material::InverseSquare{}))
             , epsilon_m(owner.epsilon())
             , spacing_m(owner.mesh().getMeshSpacing())

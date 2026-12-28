@@ -44,12 +44,14 @@ namespace chdr::material {
      * @details Disabled gives every cell the permittivity of its center, and the solver evolves
      * the harmonic face permittivity of these values (HarmonicFace). Diagonal replaces that
      * coefficient at each cell face beside a cut cell by the projected permittivity of
-     * projectedPermittivity(). A cell is cut if the reconstruction finds one interface plane in
-     * it (reconstruction::CellKind::Cut).
+     * projectedPermittivity(). TwoColor uses the matrix of coupledLaw() on the cell faces.
+     * A cell is cut if the reconstruction finds one interface plane in it
+     * (reconstruction::CellKind::Cut).
      */
     enum class SmoothingTreatment {
         Disabled,
-        Diagonal
+        Diagonal,
+        TwoColor
     };
 
     /** @brief A permittivity sampler that the given treatment can use.
@@ -69,6 +71,8 @@ namespace chdr::material {
                 return "disabled";
             case SmoothingTreatment::Diagonal:
                 return "diagonal";
+            case SmoothingTreatment::TwoColor:
+                return "two_color";
         }
         return "unknown";
     }
@@ -80,6 +84,7 @@ namespace chdr::material {
      */
     template <SmoothingTreatment Treatment>
     struct Smoothing;
+    class CoupledAction;
 
     /** @brief Numbers of owned cells with a dielectric interface, over all ranks.
      * @details All three are zero for an owner without a smoothing treatment, which looks for
@@ -447,10 +452,18 @@ namespace chdr::material {
         }
         /// Cut, flagged and margin cells that the requested treatment found.
         const InterfaceCounts& interfaceCounts() const { return counts_m; }
-        /** @brief Diagonal face permittivity of the effective treatment, normal to one axis.
+        /** @brief The law of the coupled cell faces, or null if no cell has a factor.
+         * @details The decision is the same on every rank. A cut cell can change the
+         * diagonal B without giving a factor (material::FactorVectors). Thus a null result
+         * does not imply that smoothing is disabled. The pointer belongs to this owner.
+         */
+        const CoupledAction* coupledAction() const { return coupled_m.get(); }
+
+        /** @brief The first diagonal product of the effective treatment, normal to one axis.
          * @details Entry \f$\mathbf i\f$ belongs to the positive cell face of cell
-         * \f$\mathbf i\f$, with valid ghosts. Consumers call material::facePermittivity(),
-         * which selects between this field and the harmonic rule.
+         * \f$\mathbf i\f$, with valid ghosts. For TwoColor this gives B in
+         * \f$M=B^{1/2}SHSB^{1/2}\f$. B alone describes M only if coupledAction() is null.
+         * A measurement that needs one permittivity per cell face calls facePermittivity().
          * @throws std::out_of_range If effectiveTreatment() is Disabled, or if axis is not 0, 1
          * or 2.
          */
@@ -534,15 +547,15 @@ namespace chdr::material {
             return found->second.field_m->getView();
         }
 
-        /// Local allocation spans in bytes, including halos, cached fields and the face fields of
-        /// a smoothing treatment.
+        /// Local allocation spans in bytes including halos, cached fields, the diagonal B,
+        /// factors and active cell faces. Work fields of the solver are separate.
         std::uint64_t allocatedBytes() const {
             std::uint64_t spans = epsilon().span();
             for (const auto& entry : cache_m)
                 spans += entry.second.field_m->getView().span();
             for (const auto& field : diagonal_m)
                 spans += field ? field->getView().span() : 0;
-            return spans * sizeof(double);
+            return spans * sizeof(double) + couplingBytes_m;
         }
 
     private:
@@ -559,6 +572,10 @@ namespace chdr::material {
         /// Face fields of the effective treatment along x, y and z. All null for Disabled. They
         /// are no entries of cache_m, whose names belong to rules of the center values alone.
         std::array<std::unique_ptr<ScalarField>, 3> diagonal_m;
+        /// The owner header needs only the declaration of CoupledAction. Smoothing.h has
+        /// the complete type when it creates the action and counts the bytes of its lists.
+        std::shared_ptr<const CoupledAction> coupled_m;
+        std::uint64_t couplingBytes_m = 0;
 
     public:
         // NVCC requires public enclosing functions for extended device lambdas.

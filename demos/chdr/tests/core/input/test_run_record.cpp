@@ -6,6 +6,8 @@
  * - MaterialLawOfO1VS: with Diagonal the record has the treatment, the three cell counts, both
  *   bounds and their scope, in a periodic and in an open box. The gauge coefficient is the
  *   uniform one, and the largest local gauge parameter is the parameter itself.
+ * - TwoColor: the treatment, raised policy and step bound for a coupled slab and for
+ *   a slab with both interfaces on cell faces, where the effective treatment is Disabled.
  * - RaisedGaugeCoefficient: with RaisedForStability and the gauge parameter 5/4 the record
  *   names the policy, the parameter and the largest local gauge parameter, which is above
  *   the parameter.
@@ -87,6 +89,27 @@ namespace {
         EXPECT_EQ(solver["local_alpha_max"].to_float64(), law.largestLocalAlpha_m);
         EXPECT_LT(law.scalarBound_m, 1.01);
         EXPECT_EQ(solver["scalar_bound"].to_float64(), law.scalarBound_m);
+    }
+
+    /// The tag names the construction. The flag says whether a factor acts on this mesh.
+    TEST(RunRecord, TwoColor) {
+        using TwoColor = material::Smoothing<material::SmoothingTreatment::TwoColor>;
+        simulation::ChdrSolverSettings settings;
+        settings.formulation_m->gauge_m = solver::GaugeCoefficient::RaisedForStability;
+        for (bool cut : {true, false}) {
+            Manager run(recordBox(true), recordSlab(4, 1, cut ? 4.3 : 4), settings, TwoColor{});
+            auto record     = output::describeRun("test", recordBox(true), run.solver(), 0);
+            auto solver     = record.effective_m["solver"];
+            const auto& law = run.solver().materialLaw();
+            EXPECT_EQ(solver["smoothing_requested"].as_string(), "two_color");
+            EXPECT_EQ(solver["smoothing"].as_string(), cut ? "two_color" : "disabled");
+            EXPECT_EQ(solver["coupled_permittivity"].to_int64(), cut ? 1 : 0);
+            EXPECT_EQ(solver["gauge_coefficient"].as_string(), "raised_for_stability");
+            EXPECT_EQ(solver["cut_cells"].to_uint64(), cut ? 64u : 0u);
+            EXPECT_EQ(solver["scalar_bound"].to_float64(), law.scalarBound_m);
+            EXPECT_EQ(solver["transverse_bound"].to_float64(), law.transverseBound_m);
+            EXPECT_EQ(solver["time_step_bound"].to_float64(), run.solver().maxStableTimeStep());
+        }
     }
 
     /// A Homogeneous solver records the treatment of its owner and no bound of O1-VS.

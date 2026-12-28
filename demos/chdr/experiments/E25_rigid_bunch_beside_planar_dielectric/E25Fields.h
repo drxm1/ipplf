@@ -175,10 +175,11 @@ namespace chdr::experiments::e25 {
      * The value is read from ChdrSolver::o1vsOperator(), so it is the coefficient of the
      * update. The rank that owns the cell copies it from the device, and one MPI sum gives it
      * to every rank. Every rank must call this function with the same cell.
+     * @throws std::invalid_argument If the material law couples cell faces.
      * @throws std::runtime_error If not exactly one rank owns the cell.
      */
     inline double facePermittivityX(const Solver& solver, const std::array<int, 3>& cell) {
-        const auto coefficient = solver.o1vsOperator(solver.A_n).face_m[0];
+        const auto coefficient = pointwiseOperator(solver).face_m[0];
         const auto& layout     = solver.A_n.getLayout();
         const auto local       = layout.getLocalNDIndex();
         std::array<double, 2> found{0.0, 0.0};

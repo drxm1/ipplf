@@ -3,6 +3,9 @@
  * MaterialOwner for it.
  */
 #pragma once
+#include <utility>
+
+#include "core/material/CoupledSetup.h"
 #include "core/material/InterfaceReconstruction.h"
 #include "core/material/MaterialOwner.h"
 #include "core/material/ProjectedFaces.h"
@@ -20,11 +23,15 @@ namespace chdr::material {
     /** @details The three-argument constructor forms the cell centers, their statistics and
      * both checksums, so these are the same for every treatment.
      *
-     * Diagonal then reconstructs one interface plane per cut cell from point values of the
-     * sampler (reconstruction::reconstruct()), treats the cut cells in the outer layers of an
-     * open axis as uncut (leaveOpenMarginUncut()) and stores the projected permittivity of the
-     * three face orientations (projectedFaces()). The extrema of statistics() then cover every
-     * evaluated position.
+     * Diagonal and TwoColor reconstruct one plane per cut cell from point values of the
+     * sampler (reconstruction::reconstruct()). They treat the cut cells in the three outer
+     * layers of an open axis as uncut (leaveOpenMarginUncut()). The extrema of statistics()
+     * then cover every evaluated position.
+     *
+     * Diagonal stores the projected permittivity of each cell face (projectedFaces()).
+     * TwoColor stores the diagonal B and the factors of coupledLaw(). With at least one
+     * cut cell outside the margin it requires an even number of cells on each periodic
+     * axis. If no factor remains, the three fields of B still give the smoothed law.
      *
      * If no cut cell remains over all ranks, no face field is allocated. The owner then gives
      * the harmonic face permittivity as an owner without treatment does, and
@@ -37,15 +44,23 @@ namespace chdr::material {
                                  Smoothing<Treatment>)
         : MaterialOwner(mesh, layout, samplePermittivity) {
         requested_m = Treatment;
-        if constexpr (Treatment == SmoothingTreatment::Diagonal) {
-            auto cells                 = reconstruction::reconstruct(*this, samplePermittivity);
-            statistics_m               = cells.statistics_m;
-            const std::uint64_t margin = leaveOpenMarginUncut(*this, cells);
-            counts_m                   = {cells.cut_m, cells.flagged_m, margin};
+        if constexpr (Treatment != SmoothingTreatment::Disabled) {
+            auto cells   = reconstruction::reconstruct(*this, samplePermittivity);
+            statistics_m = cells.statistics_m;
+            counts_m     = {cells.cut_m, cells.flagged_m, leaveOpenMarginUncut(*this, cells)};
             if (counts_m.smoothed() == 0)
                 return;
-            diagonal_m = {projectedFaces<0>(*this, cells), projectedFaces<1>(*this, cells),
-                          projectedFaces<2>(*this, cells)};
+            if constexpr (Treatment == SmoothingTreatment::Diagonal)
+                diagonal_m = {projectedFaces<0>(*this, cells), projectedFaces<1>(*this, cells),
+                              projectedFaces<2>(*this, cells)};
+            else {
+                static_assert(Treatment == SmoothingTreatment::TwoColor);
+                auto [base, action] = coupledLaw(*this, cells);
+                diagonal_m          = std::move(base);
+                couplingBytes_m     = action.factorBytes();
+                if (!action.empty())
+                    coupled_m = std::make_shared<const CoupledAction>(action);
+            }
         }
     }
 }  // namespace chdr::material

@@ -495,15 +495,24 @@ namespace chdr::solver {
                        : "Vacuum";
         }
 
+        /** @brief The matrix of the coupled O1-VS update, or null for a pointwise law.
+         * @details A null value also covers the vacuum and Homogeneous updates. The pointer
+         * belongs to this solver. A copy of the action shares the immutable views.
+         */
+        const material::CoupledAction* coupledAction() const {
+            const auto* update = o1vsUpdate();
+            return update ? update->coupledAction() : nullptr;
+        }
+
         /** @brief Read the coefficients of the O1-VS equations that this solver evolves, at
          * one potential level.
          * @param level A_n, A_nm1 or another potential field on the mesh and layout of this
          * solver. Its halos must be valid wherever the caller evaluates an expression that
          * reads neighbours.
-         * @return The face permittivities \f$\varepsilon_d\f$, the cell permittivity, the gauge
+         * @return The diagonal B on the positive cell faces, the cell permittivity, the gauge
          * coefficient \f$\chi\f$ and its reciprocal, as O1VSUpdate::advance() reads them.
-         * @details A residual or an energy that uses this value measures the evolved
-         * equations. A measurement that derives its coefficients from a MaterialOwner and the
+         * @details When coupledAction() is non-null it supplies the remaining factors of M.
+         * A measurement that derives its coefficients from a MaterialOwner and the
          * gauge parameter a second time can differ from the update without notice. The value
          * holds view handles and no copy of the data. Its potential view reads the storage of
          * the given level. For A_n and A_nm1 every solve() overwrites the values and

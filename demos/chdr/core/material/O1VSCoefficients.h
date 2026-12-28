@@ -62,10 +62,14 @@ namespace chdr::material {
      * treatment it is the face field that the owner formed at construction. The owner decides
      * this once for the whole map and not for each cell face.
      * The update and the measurements share the returned field, including its ghosts.
+     * @throws std::invalid_argument If any cell has a factor. A coupled law requires the
+     * whole product with the permittivity matrix (MaterialOwner::coupledAction()).
      * @see HarmonicFace, MaterialOwner::derive, MaterialOwner::diagonalFace
      */
     template <unsigned d>
     ScalarFieldConstView facePermittivity(const MaterialOwner& owner) {
+        if (owner.coupledAction())
+            throw std::invalid_argument("A coupled law has no scalar permittivity per cell face");
         return owner.effectiveTreatment() == SmoothingTreatment::Disabled
                    ? owner.derive(HarmonicFace<d>{})
                    : owner.diagonalFace(d);
