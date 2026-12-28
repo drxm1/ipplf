@@ -27,8 +27,8 @@ mesh entries `chdr.mesh.mpi2` and `chdr.mesh.brick.mpi2` use two threads per
 rank and declare four processors).
 CTest counts the declared processors of each entry against `--parallel`.
 
-The full configuration with MPI registers 227 enabled entries outside `experiments/`.
-The fast selection includes 178 of them.
+The full configuration with MPI registers 229 enabled entries outside `experiments/`.
+The fast selection includes 180 of them.
 All 215 entries registered on 2026-11-03 passed in that day's full run, with
 `--parallel 16`, in 703.94 s of wall time on a 16-core AMD Ryzen 9 9950X3D
 (RelWithDebInfo, GCC 15.3, Open MPI 5.0.10, Kokkos 5.2.2). The timing columns
@@ -180,7 +180,7 @@ with a rank seam at the interface. Their rows give the individual checks.
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
 | `core/solver/formulation` | 2 | 6, 1919 | 4 / 4 |
-| `opt-in/diagnostics` | 14 | 9, 2178 | 27 / 27 |
+| `opt-in/diagnostics` | 16 | 10, 2954 | 27 / 27 |
 | `apps/vacuum-wave` | 13 | 13, 2096 | 71 / 71 |
 | `apps/planar-interface` | 5 | 2, 405 | 705 / 8 |
 | `apps/interface-movies` | 3 | 1, 144 | 17 / 17 |
@@ -544,7 +544,8 @@ reading. Each entry runs all tests of the suites `O1VS`, `ScalarStiffnessBound`,
 ## `opt-in/diagnostics`: monitors, probe, energy and spectral flux
 
 These tests check the residual monitors, the Gauss formula check, the Fourier
-probe, the potential invariant, the spectral flux and the compensated sums of
+probe, the potential invariant, the measurements with a coupled permittivity
+matrix, the spectral flux and the compensated sums of
 `opt-in/diagnostics/`. One executable, `test-chdr-diagnostics`, holds all
 suites. `chdr.diagnostics.probe.ranks` runs
 the long probe test on one and on two ranks through `compare_probe_ranks.py`
@@ -554,6 +555,7 @@ and compares the two output files. Run them with
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
 | `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp` (170) · `InterfaceEnergy` (3 tests) | An O1-VS slab (\f$\varepsilon_r=2.13\f$) evolves random histories for 50 solves, split across the slab face and along it: the vector and scalar potential invariants drift by at most `1e-12`, histories are bitwise equal to a one-rank replay, and energy records agree within `1e-14`. `alignedFieldEnergy` refuses a `MaterialOwner` that is not the one of an O1-VS solver, derives no field of the refused owner, and does not examine the owner of a solver without O1-VS. | one against two ranks; self-consistency; refusal | `unit`, `mpi` | 1.6 |
+| `chdr.diagnostics.coupled-measurements.{serial,mpi2}` | `test_coupled_measurements.cpp` (776), `../../core/material/CoupledProblem.h` (71) · `CoupledMeasurements` (4 tests) | The measurements with the coupled permittivity matrix \f$M\f$ of a tilted slab, an ellipsoid and a shifted slab in a periodic box, and of a tilted slab in a box with an open z axis, each with every split axis. No solver runs. For the residuals and the invariants the fields are \f$M^{-1}\mathcal D\f$ of a random \f$\mathcal D\f$, and the gauge coefficient is a stored field that changes from cell to cell. The residual of Gauss's law and the gauge residual vanish to `1e-12` of their largest scale, a charge that is added to one cell returns with a negative sign, and both scales equal their definition. The six sums of `energyDetail::coupledSums()` equal the parts by region that the test forms, and `alignedEnergyDetail::coupledSum()` of two random fields equals the inner products of the test, to `1e-12`. For a matrix without a factor in a box with three open axes, with random potentials and the uniform gauge coefficient, the product of `potentialProduct()` has the bits of \f$B_da_d\f$ in every allocated cell, the six sums equal those of `energyDetail::Reduction`, the gauge residual equals the pointwise formula, and `solver::staggeredDivergence()` equals its definition with its sign. On two ranks with the split along x, one rank has no factor of the shifted slab. | self-consistency; against the diagonal law | `unit`, `mpi` | — |
 | `chdr.diagnostics.monitors.{serial,mpi2}` | `test_monitors.cpp` (252) · `ChdrMonitors` (5 tests) | On rough data with Nyquist content, the normalized divergence and Faraday residuals stay at most `1e-12`, a planted E error is detected, the continuity residual matches a planted value \f$p\f$ (maximum \f$\lvert p\rvert\f$, L2 norm \f$\lvert p\rvert\sqrt{960}\f$, signed cell values) to `1e-12` of its scale, and wrong call order is refused. | exact lattice value (identities); refusal | `unit`, `mpi` | 1.7 / 1.7 |
 | `chdr.diagnostics.monitor-records.{serial,mpi2}` | `test_monitor_records.cpp` (138) · `ChdrMonitorRecords` (3 tests) | The normalized mismatch between the Gauss defect and its discrete formula is at most `1e-12`, and the report keeps this mismatch and the L2 norm of the defect after the live source changes. `gaussDefect` with the retained source gives the defect of the report bit for bit, collocated and staggered (Standard, R2). | exact lattice value; self-consistency | `unit`, `mpi` | 1.7 / 1.6 |
 | `chdr.diagnostics.probe.{serial,mpi2}` | `test_probe.cpp` (284) · `FourierProbe` (6 tests) | `FourierProbe` refuses invalid input, its phase equals an integer reference to `2e-15` at steps near \f$2^{52}\f$, Hann weights match \f$\sin^2(\pi n/N)\f$, (two ranks) an unowned box fails on all ranks, and a current channel after the solve \f$n\f$ holds the source written before this solve, with its time label, to `1e-14` of the term sum. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.7 |

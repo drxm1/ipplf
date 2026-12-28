@@ -4,6 +4,7 @@ add_ippl_test(
   COMPILE_ONLY
   SOURCES
   test_interface_energy.cpp
+  test_coupled_measurements.cpp
   test_monitors.cpp
   test_monitor_records.cpp
   test_probe.cpp
@@ -56,6 +57,9 @@ endfunction()
 # NormalSplit and TangentialSplit use the normal and tangential decomposition axes. Both compare
 # with a one-rank evolution on MPI_COMM_SELF, so the two-rank entry also checks serial evolution.
 chdr_diagnostics_test(energy "InterfaceEnergy.*" MPI2_ONLY)
+# Every test splits the mesh along each axis. With two ranks and the split along x, the factors of
+# one law lie on one rank.
+chdr_diagnostics_test(coupled-measurements "CoupledMeasurements.*")
 chdr_diagnostics_test(monitors "ChdrMonitors.*")
 chdr_diagnostics_test(monitor-records "ChdrMonitorRecords.*")
 chdr_diagnostics_test(probe "FourierProbe.*")

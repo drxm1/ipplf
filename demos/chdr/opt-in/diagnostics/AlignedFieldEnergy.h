@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "core/base/SpatialDimension.h"
+#include "core/material/CoupledAction.h"
 #include "core/material/O1VSCoefficients.h"
 #include "core/solver/ChdrSolver.h"
 
@@ -56,6 +57,46 @@ namespace chdr::diagnostics {
             if (owner.epsilon().data() != state.o1vsOperator(state.A_n).epsilon_m.data())
                 throw std::invalid_argument(
                     "Aligned field energy requires the MaterialOwner of the solver");
+        }
+
+        /// Sum \f$E_d(ME)_d+\overline B_d^{\,2}\f$ at the component positions of one owned
+        /// cell, for a product \f$ME\f$ that coupledSum() has formed.
+        struct CoupledReduction {
+            EMFieldsType::view_type::const_type electric_m, magnetic_m, product_m;
+            KOKKOS_INLINE_FUNCTION void operator()(int i, int j, int k, double& sum) const {
+                const auto e = electric_m(i, j, k), b = magnetic_m(i, j, k);
+                const auto p = product_m(i, j, k);
+                for (unsigned d = 0; d < 3; ++d)
+                    sum += e[d] * p[d] + b[d] * b[d];
+            }
+        };
+
+        /** @brief \f$\sum_{\mathrm{owned},d}\bigl[E_d(ME)_d+\overline B_d^{\,2}\bigr]\f$ over
+         * all ranks, for a coupled permittivity matrix M.
+         * @param action The matrix M, on the mesh and layout of the two fields.
+         * @param electric The electric field on the positive cell faces. Only its owned values
+         * contribute: the product is formed from them, and its exchange supplies the ghosts.
+         * @param magnetic The time-aligned magnetic field of alignedFieldEnergy().
+         * @return The sum without the factor \f$\Delta V/2\f$, identical on every rank.
+         * @details This is the sum of alignedFieldEnergy() with \f$(ME)_d\f$ in the place of
+         * \f$\varepsilon_dE_d\f$, and equal to it for a diagonal M. The electric part
+         * \f$E^TME\f$ over the whole mesh is not negative, because M is symmetric and positive
+         * definite. A single term \f$E_d(ME)_d\f$ can be negative. One face field is allocated
+         * for the product and released on return, after the reduction, which waits for every
+         * kernel that uses it. Collective, also on a rank without a factor.
+         */
+        inline double coupledSum(const material::CoupledAction& action,
+                                 const EMFieldsType& electric, const EMFieldsType& magnetic) {
+            material::FaceField product(electric.get_mesh(), electric.getLayout());
+            Kokkos::deep_copy(product.getView(), electric.getView());
+            action.apply(material::MaterialProduct::Permittivity, product);
+            double local = 0, total = 0;
+            Kokkos::parallel_reduce(
+                "Time-aligned field energy with a coupled permittivity",
+                electric.getFieldRangePolicy(),
+                CoupledReduction{electric.getView(), magnetic.getView(), product.getView()}, local);
+            MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, electric.getLayout().comm);
+            return total;
         }
     }  // namespace alignedEnergyDetail
 
