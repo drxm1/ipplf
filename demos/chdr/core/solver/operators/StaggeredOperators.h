@@ -1,5 +1,6 @@
 /** @file StaggeredOperators.h
- * @brief Adjacent-sample differences and curl for the staggered spatial discretization.
+ * @brief Adjacent-sample differences, curl and divergence for the staggered spatial
+ * discretization.
  * @details Callers supply samples at the component positions documented by LevelContract;
  * these helpers evaluate differences without relocating data or checking its placement.
  * A scalar difference represents the derivative halfway between its input samples
@@ -89,6 +90,28 @@ namespace chdr::solver {
                         - staggeredDifference(Component<View>{view, firstComponent + a}, i, j, k, b,
                                               spacing[b], forward);
         }
+        return result;
+    }
+
+    /** @brief Divergence at the cell center of a field with three components on the positive
+     * cell faces.
+     * @param view Device view of the field. Its components 0 to 2 are read.
+     * @param i Local x index, including the halo offset.
+     * @param j Local y index, including the halo offset.
+     * @param k Local z index, including the halo offset.
+     * @param spacing Positive Cartesian mesh spacings.
+     * @pre The lower neighbour along each axis is owned or has a synchronized one-cell halo.
+     * @return \f$\sum_dD_d^-F_d\f$, the sum of the backward differences
+     * [ryu2016potentialfdtd, Appendix A, Eq. (23) with the difference of Eq. (20)].
+     * @details The sum runs over the axes in the order x, y, z and starts at zero. This
+     * read-only device helper performs no communication or data movement.
+     */
+    template <class View>
+    KOKKOS_INLINE_FUNCTION double staggeredDivergence(View view, int i, int j, int k,
+                                                      ippl::Vector<double, SpatialDim> spacing) {
+        double result = 0;
+        for (unsigned d = 0; d < SpatialDim; ++d)
+            result += staggeredDifference(Component<View>{view, d}, i, j, k, d, spacing[d], false);
         return result;
     }
 

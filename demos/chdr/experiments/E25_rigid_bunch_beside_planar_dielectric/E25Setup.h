@@ -323,6 +323,16 @@ namespace chdr::experiments::e25 {
                 "The solver must use O1VS, alpha 1, the Standard stencil, R2 and staggered");
     }
 
+    /** @brief Operator for a measurement that needs one permittivity per cell face.
+     * @throws std::invalid_argument If the material law couples cell faces. Then its
+     * diagonal B alone would give the measurement of a different material.
+     */
+    inline solver::O1VSOperator pointwiseOperator(const Solver& state) {
+        if (state.coupledAction())
+            throw std::invalid_argument("The pointwise measurement needs a diagonal material law");
+        return state.o1vsOperator(state.A_n);
+    }
+
     /// Refuse a solver whose configuration differs from E25.typ, with its faces of the box.
     inline void requireConfiguration(const Solver& solver) {
         const auto& layout = solver.A_n.getLayout();

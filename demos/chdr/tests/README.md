@@ -27,8 +27,8 @@ mesh entries `chdr.mesh.mpi2` and `chdr.mesh.brick.mpi2` use two threads per
 rank and declare four processors).
 CTest counts the declared processors of each entry against `--parallel`.
 
-The full configuration with MPI registers 221 enabled entries outside `experiments/`.
-The fast selection includes 172 of them.
+The full configuration with MPI registers 229 enabled entries outside `experiments/`.
+The fast selection includes 180 of them.
 All 215 entries registered on 2026-11-03 passed in that day's full run, with
 `--parallel 16`, in 703.94 s of wall time on a 16-core AMD Ryzen 9 9950X3D
 (RelWithDebInfo, GCC 15.3, Open MPI 5.0.10, Kokkos 5.2.2). The timing columns
@@ -103,6 +103,10 @@ in every cell outside the outermost layers along x and y.
 For E25.meas08 it checks that the gauge residual and the residual of Gauss's law satisfy
 \f$\Gamma^{1/2} = -(G^1 - G^0)/h_t\f$ to \f$10^{-10}\f$ of the scale of \f$\Gamma^{1/2}\f$
 in the cells of E25.meas08, with the dielectric.
+For a current impulse at a dielectric sphere it checks the same residuals and continuity
+after 1 and 32 solves with `TwoColor` and each gauge policy.
+After one solve it compares the two potential energies with the work of the source
+and checks the aligned field energy. The vector potential energy must stay constant.
 It uses the `unit` label. [E25 checks](../experiments/E25_rigid_bunch_beside_planar_dielectric/test_checks.cpp)
 
 `chdr.experiments.e28.checks` and its `mpi2` variant check that the four E28 inputs are valid,
@@ -171,19 +175,19 @@ with a rank seam at the interface. Their rows give the individual checks.
 |---|---|---|---|
 | `src/FieldLayout` | 2 | 1, 215 | 3 / 3 |
 | `src/MaxwellSolvers` | 12 | 14, 1934 | 33 / 33 |
-| `core/material` | 6 | 5, 472 | 10 / 10 |
+| `core/material` | 12 | 11, 1726 | 10 / 10 |
 | `core/simulation` | 2 | 1, 218 | 3 / 3 |
 | `core/source` | 2 | 1, 151 | 3 / 3 |
-| `core/input` | 2 | 2, 381 | 14 / 14 |
+| `core/input` | 2 | 3, 627 | 14 / 14 |
 | `core/solver/support` | 10 | 14, 1489 | 23 / 23 |
-| `core/solver/operators` | 23 | 7, 1410 | 104 / 27 |
+| `core/solver/operators` | 23 | 7, 1484 | 104 / 27 |
 | `core/solver/accuracy` | 94 | 19, 4013 | 5914 / 411 |
 | `core/solver/mur` | 23 | 15, 2250 | 652 / 67 |
-| `core/solver/formulation` | 2 | 1, 204 | 4 / 4 |
-| `opt-in/diagnostics` | 14 | 9, 2028 | 27 / 27 |
+| `core/solver/formulation` | 2 | 7, 2497 | 4 / 4 |
+| `opt-in/diagnostics` | 16 | 10, 3002 | 27 / 27 |
 | `apps/vacuum-wave` | 13 | 13, 2096 | 71 / 71 |
-| `apps/planar-interface` | 5 | 2, 406 | 705 / 8 |
-| `apps/interface-movies` | 3 | 1, 140 | 17 / 17 |
+| `apps/planar-interface` | 5 | 2, 405 | 705 / 8 |
+| `apps/interface-movies` | 3 | 1, 144 | 17 / 17 |
 | `../mesh` | 7 | 2, 714 | 7 / 7 |
 | `1d` | 1 | 1 (in `../1d/`), 199 | 1 / 1 |
 
@@ -230,7 +234,7 @@ suites in more detail. Run the tests with
 | `chdr.src.InteriorBounds.{serial,mpi2}` | `InteriorBounds.cpp` (186) · `InteriorBounds` (5 tests, 2 compile-time checks) | One step of either stencil without the boundary update writes \f$\Delta t^2\f$ into exactly the interior cells of the oracle mask for all 8 axis patterns; the solver constructors refuse invalid descriptions before any communication. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.src.MurDispatch.{serial,mpi2}` | `MurDispatch.cpp` (252) · `MurDispatch` (3 tests) | Checks each owned component against the selected Mur primitive with distinct histories, including unequal speeds on opposite faces. With a different speed in each cell from `setMurCellSpeeds()`, each face, edge and corner row must use the speed of the cell that it writes. Direct calls also check paired, one-sided, upper-only and empty face selections. `setMurCellSpeeds()` refuses a view with other extents and a zero speed in one boundary cell, and accepts a zero speed in an interior cell, which Mur does not read. | independent incident-face mask and primitive outputs; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 
-## `core/material`: material owner
+## `core/material`: material owner and dielectric interfaces
 
 `test-chdr-material` tests `MaterialOwner`: the rasterization of a permittivity
 map onto cells, the exact global statistics, the ghost cells at rank seams and
@@ -243,9 +247,12 @@ use the split along x only. Run the tests with
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.material.Owner.{serial,mpi2}` | `test_owner.cpp` (122) · `MaterialOwner` (2 tests) | On a 12 by 14 by 16 grid, every allocated permittivity cell is bitwise equal to the map at its clamped source cell, and count, checksums, minimum and maximum equal a serial host scan; a NaN map makes `homogeneousValue()` throw. | exact lattice value; one against two ranks | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.material.Owner.{serial,mpi2}` | `test_owner.cpp` (119) · `MaterialOwner` (2 tests) | On a 12 by 14 by 16 grid, every allocated permittivity cell is bitwise equal to the map at its clamped source cell, and count, checksums, minimum and maximum equal a serial host scan; a NaN map makes `homogeneousValue()` throw. | exact lattice value; one against two ranks | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.material.Halo.{serial,mpi2}` | `test_halo.cpp` (78) · `MaterialHalo` (3 tests) | With a distinct integer per cell, no allocated cell (faces, edges, corners, rank seams) differs from its source cell, for periodic, open and the 6 mixed axis patterns. | exact lattice value | `unit`, `mpi` | 1.6 / 1.6 |
-| `chdr.material.Derived.{serial,mpi2}` | `test_derived.cpp` (90) · `MaterialDerived` (2 tests) | Every allocated cell of \f$Q=\varepsilon^{-2}\f$ and of the three harmonic face fields is bitwise equal to its closed form; the cache returns the same storage and refuses use before `derive`. | exact lattice value; self-consistency (cache, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.material.Derived.{serial,mpi2}` | `test_derived.cpp` (103) · `MaterialDerived` (2 tests) | Every allocated cell of \f$Q=\varepsilon^{-2}\f$ and of the three harmonic face fields is bitwise equal to its closed form; the cache returns the same storage and refuses use before `derive`. | exact lattice value; self-consistency (cache, refusal) | `unit`, `mpi` | 1.6 / 1.6 |
+| `chdr.material.Reconstruction.{serial,mpi2}` | `test_reconstruction.cpp` (291) · `MaterialReconstruction` (8 tests) | In a rectangular cell, a shifted plane cuts a slab and an oblique plane cuts off a tetrahedron. Check their fractions, normals and offsets. An aligned plane and a graded profile need no plane fit. A sheet with opposite interfaces and a junction of three media are flagged. Check the plane fractions also for vanishing projected widths. On each split axis check all slab indices at rank seams, including intersections of open and periodic boundaries. Check the counts, occupancy, extrema and flags for a layer missed by every center, a smooth profile and a sheet with two cuts. A bad sample or a disagreement of the two samplers stops setup on every rank. | exact geometry, refusal | `unit`, `mpi` | — |
+| `chdr.material.ProjectedFaces.{serial,mpi2}` | `test_projected_faces.cpp` (220), `InterfaceMaps.h` (110) · `MaterialProjectedFaces` (5 tests) | The projected face permittivity of cut cells on rectangular cells. Without a cut cell every allocated cell has the bits of the harmonic face permittivity. For a slab with both sides inside a cell, normal to each axis in turn, it equals the arithmetic mean over the cell face and the inverse mean over the link to `1e-10`. The formula for one cell face gives plain fractions to `1e-14`, for tilted and for opposite normals and with one or both cells cut. For a tilted slab and an ellipsoid every allocated cell equals an evaluation from the global index to `1e-10`, for periodic, open and mixed grids and each split axis, with the three outer layers of an open axis uncut. | closed form; evaluation without a field | `unit`, `mpi` | — |
+| `chdr.material.CoupledAction.{serial,mpi2}` | `test_coupled_action.cpp` (522), `CoupledProblem.h` (71) · `MaterialCoupledAction` (12 tests) | The products with the coupled permittivity matrix M of cut cells and with its inverse, on rectangular cells. The means of the permittivity over one cell and its cell faces, the ratios of its cell faces and the diagonal matrix B of M beside it equal plain fractions to `1e-14`. B stays finite for two permittivities near `1e154`. A slab on cell faces gives no coupling and the bits of the harmonic face permittivity, and every product is then the one with B alone. A plane through a cell center gives no coupling either, but another B. For a tilted plane M maps the exact tangential electric field to the exact flux and the exact electric field of a constant normal displacement to this displacement, and the inverse maps both back, to `2e-6` (the offset of the reconstructed plane). The inverse and the symmetry hold to `1e-12`, and the product with the magnitudes of the inverse factors is a majorant. The bits of all products with their ghosts do not depend on the split axis, for periodic, open and mixed grids. The list of the active cell faces has each cell face of a factor once, and the factors neither read nor change another one. An odd number of cells on a periodic axis and an invalid interface on one rank stop the setup on every rank. | exact fields of a plane; plain fractions; one split against another; refusal | `unit`, `mpi` | — |
 
 ## `core/simulation`: simulation manager
 
@@ -272,7 +279,8 @@ width 0.5 with the vacuum solver in the staggered placement. Run the tests with
 
 `test-chdr-input` tests the common YAML input of the three programs: strict
 keys and types, partial overrides, the SI scale factors and the conversion of
-an SI duration to steps. `check_runs.py` runs `chdr-vacuum-wave`,
+an SI duration to steps. It also tests the entries of the run record that name
+the material law of the solver. `check_runs.py` runs `chdr-vacuum-wave`,
 `interface-movies` and `planar-interface` once in code units and once in SI
 units and compares every published number; without Python 3, CMake keeps
 the entry as an `unavailable` placeholder. Run both with
@@ -281,7 +289,8 @@ the entry as an `unavailable` placeholder. Run both with
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
 | `chdr.input.unit.serial` | `test_input.cpp` · `RunInput` (2 tests) | The reader requires `--input FILE` and refuses unknown keys, malformed step counts and schedules, invalid units, mixed selectors and broken YAML; the SI factors for 1 mm equal fixed CODATA 2022 values, and an SI duration converts to an exact number of steps. | refusal; closed-form SI factors | `unit` | 1.6 |
-| `chdr.input.runs.si` | `check_runs.py` (231) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. | self-consistency (SI run against code-unit run) | `integration` | 11.9 |
+| `chdr.input.unit.serial` | `test_run_record.cpp` (162) · `RunRecord` (6 tests) | `describeRun()` for a slab that cuts 64 cells. With the treatment `Diagonal` and O1-VS the solver section holds both names of the treatment, the three cell counts (64 cut, and 0 or 60 in the unsmoothed outer layers of a periodic or an open box), the scalar and the transverse bound of `ChdrSolver::materialLaw()`, their scope and the reduced time-step bound. It names the gauge coefficient `uniform` and a largest local gauge parameter of one. With `GaugeCoefficient::RaisedForStability` and \f$\alpha=5/4\f$ it names `raised_for_stability`, the parameter and the largest local gauge parameter of the solver, which is above the parameter while the scalar bound is one up to rounding. A `Homogeneous` solver records the treatment of its owner with its counts, the uniform gauge coefficient, no bound and no local gauge parameter. A sheet inside one cell layer gives 64 flagged cells and no cut cell, and the record names `diagonal` as requested and `disabled` as in effect. For a requested `TwoColor`, the record distinguishes the coupled and uncut maps and names both bounds for the actual update. Without a treatment the record has no cell count. | values of the solver | `unit` | — |
+| `chdr.input.runs.si` | `check_runs.py` (275) | Each program runs one case in code units and again for the equal SI duration (`chdr-vacuum-wave` and `interface-movies` 4 steps; `planar-interface` its complete pulse of 1180 steps); every SI number (record factors, VTK origin, spacing, times, fields, CSV columns, spectra) equals the code-unit number times its factor to relative `2e-12`. The solver section of each record holds the Standard stability bound of its mesh to `2e-12` and names the way in which the program chose its time step. For the two programs with O1-VS it names the treatment `disabled` and the gauge coefficient `uniform`, holds no cell count, both bounds equal to one and a largest local gauge parameter equal to `formulation_alpha`; the record of `chdr-vacuum-wave` has none of these entries. | self-consistency (SI run against code-unit run); exact lattice value (bound) | `integration` | 11.9 |
 
 ## `core/solver`: the potential solver
 
@@ -328,11 +337,11 @@ runs the bounded-history cases and the stability-endpoint records. The name
 | `chdr.solver.staggered.{serial,mpi2}` | `operators/test_staggered.cpp` (378) · `ChdrStaggered` (7 tests) | In the staggered reading with R2, the two-pass Laplacian equals the 7-point Laplacian on rough data, the discrete identities and the continuity monitor hold to `1e-12`, discrete gauge waves give E and B at most `1e-12` of the gradient scale, and R1, R2Prime and NonStandard are refused. | exact lattice value; self-consistency (identities, refusal) | `unit`, `mpi` | 2.4 / 2.1 |
 | `chdr.solver.setup.{serial,mpi2}` | `operators/test_setup.cpp` (105) · `BoxSetup` (2 tests) | After `preparePotentialHalo`, every allocated cell of the four-potential (faces, edges, corners) equals the periodic copy of its integer identifier, for each split axis; invalid geometries throw. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.6 |
 | `chdr.solver.operators.{serial,mpi2}` | `operators/test_operators.cpp` (122) · `Operators` | The Standard and NonStandard `laplacian` and the `centeredDifference` of one mode on unequal spacings equal an independently coded Fourier symbol to `1e-12`. | exact lattice value | `unit`, `mpi` | 1.6 / 1.6 |
-| `chdr.solver.timestep.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `TimeStep` (3 tests) | Safety factors 0.2, 0.9 and 0.98 give \f$\Delta t=S\,\Delta t_{\max}\f$ to `1e-15`, invalid factors and step changes after a solve throw, and at \f$1.02\,\Delta t_{\max}\f$ random histories grow at least 1000-fold within 60 solves. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.8 / 1.7 |
-| `chdr.solver.long.timestep.{StandardBounded,AnisotropicBounded,NonStandardBounded}.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `TimeStepLong` (one test each) | At \f$0.98\,\Delta t_{\max}\f$, over 10000 solves, the maximum of random histories in the last 1000 post-solve samples is at most twice the maximum in the first 1000. | self-consistency (envelope bound) | `long`, `mpi` | 4.2 / 3.8, 6.6 / 5.1, 15.0 / 9.9 |
+| `chdr.solver.timestep.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `TimeStep` (3 tests) | Safety factors 0.2, 0.9 and 0.98 give \f$\Delta t=S\,\Delta t_{\max}\f$ to `1e-15`, invalid factors and step changes after a solve throw, `admitsTimeStep()` accepts the next double below the bound and the bound itself for NonStandard only, a new solver keeps the step of its base through `initialize()`, `timeStepSelection()` names the last setter, `initialize()` keeps a chosen step with its selection, and at \f$1.02\,\Delta t_{\max}\f$ random histories grow at least 1000-fold within 60 solves. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.solver.long.timestep.{StandardBounded,AnisotropicBounded,NonStandardBounded}.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `TimeStepLong` (one test each) | At \f$0.98\,\Delta t_{\max}\f$, over 10000 solves, the maximum of random histories in the last 1000 post-solve samples is at most twice the maximum in the first 1000. | self-consistency (envelope bound) | `long`, `mpi` | 4.2 / 3.8, 6.6 / 5.1, 15.0 / 9.9 |
 | `chdr.solver.record.endpoint.{serial,mpi2}` | `operators/test_endpoint_records.cpp` (191) · `TimeStepRecords` (4 tests) | At the stability bound \f$S=1\f$, prints the amplitude of the highest periodic scalar mode for 256 steps beside the host recurrence; it asserts only finite values and the final identities. | regression record (prints only) | `unit`, `mpi` | 2.4 / 2.1 |
-| `chdr.solver.medium.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `MediumTimeStep` | The step setter gives \f$S\sqrt{\varepsilon/\sum_d h_d^{-2}}\f$ to `1e-15` and refuses invalid factors; above the bound random histories grow at least 1000-fold. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.7 / 1.7 |
-| `chdr.solver.medium.long.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (333) · `MediumTimeStepLong` | At safety 0.98 over 10000 steps, the late maximum of random histories is at most twice the early maximum. | self-consistency (envelope bound) | `long`, `mpi` | 18.0 / 14.2 |
+| `chdr.solver.medium.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `MediumTimeStep` | The step setter gives \f$S\sqrt{\varepsilon/\sum_d h_d^{-2}}\f$ to `1e-15` and refuses invalid factors; `admitsTimeStep()` applies its endpoint rule at the bound of the Homogeneous update; above the bound random histories grow at least 1000-fold. | exact lattice value (bound); refusal | `unit`, `mpi` | 1.7 / 1.7 |
+| `chdr.solver.medium.long.TimeStep.{serial,mpi2}` | `operators/test_timestep.cpp` (381) · `MediumTimeStepLong` | At safety 0.98 over 10000 steps, the late maximum of random histories is at most twice the early maximum. | self-consistency (envelope bound) | `long`, `mpi` | 18.0 / 14.2 |
 
 ### `accuracy/`: waves, refinement and reconstruction
 
@@ -520,18 +529,28 @@ Run the short entries with
 ## `core/solver/formulation`: O1-VS
 
 The executable `test-chdr-formulation` tests the O1-VS material formulation of
-`ChdrSolver`, the update for planar dielectric interfaces in the staggered
-reading. Each entry runs all six tests of the suite `O1VS`. Run it with
+`ChdrSolver`, the update for dielectric interfaces in the staggered
+reading. Each entry runs all tests of the suites `O1VS`, `ScalarStiffnessBound`,
+`CoupledStiffnessBound`, `CoupledTransverseBound`, `CoupledEffectiveSource`, `Smoothing`,
+`SmoothingResiduals` and `PlateStack`, which have the eight rows below. Run it with
 `ctest --test-dir build -R '^chdr\.solver\.formulation\.' --output-on-failure`.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (213) · `O1VS` (6 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_o1vs_regression.cpp` (332) · `O1VS` (8 tests) | At \f$\varepsilon\equiv1\f$ O1-VS gives the vacuum staggered R2 step bit for bit over 256 steps in a periodic and in a Mur box, at \f$\varepsilon=2.13\f$ it matches Homogeneous to `1e-13` in a periodic box and, with `MurSpeed::local()`, in a Mur box, invalid configurations are refused, and the harmonic face mean of large values stays finite. `ChdrSolver::o1vsOperator` gives \f$\chi\f$ and its reciprocal with the bits of the update's expressions for \f$\alpha = 1\f$ and \f$\alpha = 2\f$ and the views of the requested potential level and of the owner's face fields, and it refuses a solver without O1-VS and a potential level on another layout or with a halo of two cells. | regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | 1.8 / 1.7 |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_scalar_bound.cpp` (447) · `ScalarStiffnessBound` (3 tests) | The cellwise bound \f$d\f$ of the scalar stiffness with the projected face permittivity. \f$\phi^TG^TMG\phi\le\kappa^2\sum_{\mathbf i}d_{\mathbf i}\phi_{\mathbf i}^2\f$ for random vectors on three maps with cut cells, and equality to `1e-13` for the harmonic face permittivity and \f$\phi=(-1)^{i+j+k}/\varepsilon\f$. The values of \f$d\f$ in every cell agree with their closed form to `1e-10` for a slab with both sides inside a cell. \f$d\f$ has the bits of \f$\varepsilon\f$ in every cell of a map without a cut cell and in the two outermost layers of an open grid. | closed form; inequality | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_scalar_bound.cpp` (447), `../../material/CoupledProblem.h` (71) · `CoupledStiffnessBound` (3 tests) | The cellwise bound \f$d\f$ of the scalar stiffness with the coupled permittivity matrix M of cut cells. \f$\phi^TG^TMG\phi\le\kappa^2\sum_{\mathbf i}d_{\mathbf i}\phi_{\mathbf i}^2\f$ for eleven vectors, three bodies and every split axis. \f$d\f$ has the bits of \f$\varepsilon\f$ in every cell for a slab on cell faces and in the two outermost layers of an open grid. For a law with one black and one white factor that share a cell face, and with a permittivity and a diagonal of M that differ from cell to cell, \f$d\f$ equals the matrix product of its definition to `1e-12` in every allocated cell. This is checked for each of the six shared cell faces, for eigenvalues of both factors above and below one, and with the black cell beside a periodic seam and beside the rank seam of each axis. | definition as a product of small matrices; inequality | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_transverse_bound.cpp` (123) · `CoupledTransverseBound` (3 tests) | A periodic transverse mode attains the bound \f$\beta_T=5/4\f$ for prescribed factors of both colors. On three layers along an open axis, the estimate after 32 products agrees with the value from the two eigenvalues of the comparison on those layers. Both comparisons have tolerance `1e-13`. One invalid component on the last rank stops every rank. | closed form, refusal | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_coupled_source.cpp` (156) · `CoupledEffectiveSource` (1 test) | All four source components of one black block for spacings 1, 2 and 4. One placement needs the ghost at the intersection of a rank boundary and a periodic boundary. The gradient reaches ten cell faces outside the block, also on a rank without a factor or in the layer next to a Mur row. Each term adds to a given source. A zero that no term changes keeps its sign. A second call checks reuse of the field. | closed form | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_smoothing.cpp` (613) · `Smoothing` (15 tests) | The selection of the treatment `Diagonal` through `ChDRSimulationManager`, on 16 × 8 × 8 rectangular cells with a slab. With the tag `Disabled`, and with `Diagonal` for a slab whose sides lie on cell faces, the owner, the face permittivities and the time step have the bits of a run without a tag. For a slab normal to each of the three axes with one side at 0.3 of a cell, the scalar bound of the solver agrees with its closed form to `1e-5` (the reconstruction samples at \f$1-10^{-6}\f$ of the distance from the cell center), `maxStableTimeStep()` is the vacuum bound divided by the square root of the bound, and the owner allocates what the owner of `Disabled` allocates. With the gauge parameter \f$\alpha=5/4\f$ the bound is the closed form divided by \f$\alpha\f$. With `GaugeCoefficient::RaisedForStability` and \f$\alpha=11/10\f$, for a slab of the permittivity 3.96 in the vacuum and one of the permittivity 5 in a medium of the permittivity 5/4, the cut layer whose centers lie outside the slab has the gauge coefficient \f$\chi=d\f$ of its closed form to `1e-5`, every other cell and ghost keeps the bits of the uniform \f$\chi^{-1}\f$ (also the second cut layer of the slab in the medium, whose \f$d\f$ lies between \f$\alpha\varepsilon\f$ and \f$\alpha\varepsilon^2\f$), the largest local gauge parameter is \f$d\f$ over the square of the outer permittivity, the scalar bound is one up to rounding and the time-step bound is that of the vacuum. If no cell needs a raise (a slab on cell faces, or \f$\alpha=2\f$ above the largest \f$d/\varepsilon^2\f$), the solver has the bits of the uniform coefficient. `Homogeneous` refuses the policy, and O1-VS refuses a value that is no policy. A sheet inside one cell layer gives flagged cells, no cut cell and the bits of `Disabled`. Without a vacuum cell both bounds are one. A value of a bound that is NaN, infinite, zero or negative in one cell is refused on every rank. A solver whose inherited time step exceeds its bound refuses `markHistoryLoaded()`, `evaluateInitialFields()`, `step()` and `solve()` and accepts a step from `setSafetyFactor()`. In a box with Mur faces 60 of the 64 cut cells lie in the three outermost layers and stay unsmoothed. With `RaisedForStability` and the cut cells in the first layer inside that margin, exactly the four vacuum cells below them are raised, in the innermost layer of the margin; every other cell and ghost keeps the bits of the uniform \f$\chi^{-1}\f$, which includes the cut cells and the two outermost layers of every axis. A slab inside the three outermost layers gives the bits of `Disabled`. A permittivity below one that only the interface reconstruction meets is refused, also if all cells that it cuts lie in the unsmoothed outer layers. With `TwoColor`, a cut on an odd periodic grid is refused and an uncut map still gives the harmonic fields. A plane through cell centers can change B without a factor. The test distinguishes normal and tangential components of a shifted slab and checks the refusal of pointwise access. For the ellipsoid both bounds and the step of the solver agree with the estimates for the coupled matrix, with each gauge policy. | closed form; regression record (bitwise); refusal | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_smoothing_residuals.cpp` (534) · `SmoothingResiduals` (9 tests) | O1-VS with `Diagonal` and with `TwoColor` keeps the gauge residual and the Gauss residual at rounding, and both potential invariants at their start values. Every residual is formed from the products \f$MA\f$ and \f$ME\f$ of the law that the solver evolves, so one measurement serves both treatments. The start has a random vector potential, equal at both start levels, and the scalar potential that makes the gauge residual zero at the first two levels (deduction from [chew2014generalizedgauge, Eqs. (15)–(17)] in the file). A shifted slab and a ball of the permittivity 4 in a periodic box of 24 × 16 × 32 rectangular cells, 200 solves at 0.98 of `maxStableTimeStep()`: both residuals stay below the machine epsilon times 8 terms times 201, relative to the sum of the magnitudes of their terms, the two invariants of `potentialEnergy()` change by less than the same multiple of the machine epsilon times the sum of the magnitudes of theirs at the start, and the largest potential stays below \f$10^6\f$ times its start value. The upper side of the slab cuts the first cell layer of the second rank. With `Diagonal` the same slab at 0.98 of the vacuum bound exceeds this limit, which shows that the reduced bound is needed. A ball in a box of \f$32^3\f$ cells with Mur faces, 8 solves: both residuals stay at rounding in the cells that lie at least 10 layers inside every face of the box. With `GaugeCoefficient::RaisedForStability` and the start that is compatible with the raised coefficient, the same three runs keep both residuals at rounding; the two periodic ones of `Diagonal` run at 0.98 of the vacuum bound, at which the slab grows with the uniform coefficient. The slab runs once more with \f$\alpha=5/4\f$. With `TwoColor` the slab and the ball run with both gauge coefficients, the ball with the uniform one at \f$\alpha=5/4\f$, and the ball in the box with Mur faces runs with both. Every one of these runs has a coupled action, and on two ranks each rank owns cells with a factor. With the raised coefficient its time-step bound is that of the vacuum divided by \f$\sqrt{\beta_T}\f$. The start that is compatible with \f$\chi=\varepsilon^2\f$, loaded into a solver with the raised coefficient, has the gauge residual \f$(1-\chi/\varepsilon^2)D^-MA\f$ in every cell to the machine epsilon times 8, and its largest magnitude exceeds \f$10^{-3}\f$ of its terms. | exact discrete identity | `formulation`, `unit`, `mpi` | — |
+| `chdr.solver.formulation.o1vs.{serial,mpi2}` | `test_plate_stack.cpp` (292) · `PlateStack` (2 tests) | A standing wave in a periodic stack of plates of permittivity 4 in vacuum [orfanidis2016ElectromagneticWavesAntennas, Eqs. (6.3.13), (6.3.14)]. Both sides of a plate keep their fractional offset on refinement. For plates normal to x, from 32 to 64 cells, the maximum error of \f$A_y\f$ after about two time units falls with the order 2 to within 0.1 for `Diagonal` and with an order below 1.5 for `Disabled`. `Diagonal` has the smaller error on both meshes. For plates normal to \f$(1,2,0)\f$, rank zero prints the relative maximum error of \f$B_z\f$ at least 1/16 of a period from the dielectric interfaces. From 64 to 128 cells along each of x and y the order must be at least 1.7 for `TwoColor` and at most 1.4 for `Diagonal` and `Disabled`. `TwoColor` must have the smallest error on both meshes, though its error and that of `Diagonal` are close at 64. The two meshes do not establish an asymptotic order. | analytic continuum solution | `formulation`, `unit`, `mpi` | — |
 
 ## `opt-in/diagnostics`: monitors, probe, energy and spectral flux
 
 These tests check the residual monitors, the Gauss formula check, the Fourier
-probe, the potential invariant, the spectral flux and the compensated sums of
+probe, the potential invariant, the measurements with a coupled permittivity
+matrix, the spectral flux and the compensated sums of
 `opt-in/diagnostics/`. One executable, `test-chdr-diagnostics`, holds all
 suites. `chdr.diagnostics.probe.ranks` runs
 the long probe test on one and on two ranks through `compare_probe_ranks.py`
@@ -540,7 +559,8 @@ and compares the two output files. Run them with
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp` (134) · `InterfaceEnergy` (2 tests) | An O1-VS slab (\f$\varepsilon_r=2.13\f$) evolves random histories for 50 solves, split across the slab face and along it: the vector and scalar potential invariants drift by at most `1e-12`, histories are bitwise equal to a one-rank replay, and energy records agree within `1e-14`. | one against two ranks; self-consistency | `unit`, `mpi` | 1.6 |
+| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp` (170) · `InterfaceEnergy` (3 tests) | An O1-VS slab (\f$\varepsilon_r=2.13\f$) evolves random histories for 50 solves, split across the slab face and along it: the vector and scalar potential invariants drift by at most `1e-12`, histories are bitwise equal to a one-rank replay, and energy records agree within `1e-14`. `alignedFieldEnergy` refuses a `MaterialOwner` that is not the one of an O1-VS solver, derives no field of the refused owner, and does not examine the owner of a solver without O1-VS. | one against two ranks; self-consistency; refusal | `unit`, `mpi` | 1.6 |
+| `chdr.diagnostics.coupled-measurements.{serial,mpi2}` | `test_coupled_measurements.cpp` (824), `../../core/material/CoupledProblem.h` (71) · `CoupledMeasurements` (5 tests) | The measurements with the coupled permittivity matrix \f$M\f$ of a tilted slab, an ellipsoid and a shifted slab in a periodic box, and of a tilted slab in a box with an open z axis, each with every split axis. No solver runs. For the residuals and the invariants the fields are \f$M^{-1}\mathcal D\f$ of a random \f$\mathcal D\f$, and the gauge coefficient is a stored field that changes from cell to cell. The residual of Gauss's law and the gauge residual vanish to `1e-12` of their largest scale, a charge that is added to one cell returns with a negative sign, and both scales equal their definition. The six sums of `energyDetail::coupledSums()` equal the parts by region that the test forms, and `alignedEnergyDetail::coupledSum()` of two random fields equals the inner products of the test, to `1e-12`. For a matrix without a factor in a box with three open axes, with random potentials and the uniform gauge coefficient, the product of `potentialProduct()` has the bits of \f$B_da_d\f$ in every allocated cell, the six sums equal those of `energyDetail::Reduction`, the gauge residual equals the pointwise formula, and `solver::staggeredDivergence()` equals its definition with its sign. For the projected face permittivity of `Diagonal` with the ellipsoid in a periodic box, a law without a factor, the six sums of `energyDetail::coupledSums()` equal those of `energyDetail::Reduction`, and the map has at least one edge whose region one of the four cell faces at the edge alone decides. On two ranks with the split along x, one rank has no factor of the shifted slab. | self-consistency; against the diagonal law | `unit`, `mpi` | — |
 | `chdr.diagnostics.monitors.{serial,mpi2}` | `test_monitors.cpp` (252) · `ChdrMonitors` (5 tests) | On rough data with Nyquist content, the normalized divergence and Faraday residuals stay at most `1e-12`, a planted E error is detected, the continuity residual matches a planted value \f$p\f$ (maximum \f$\lvert p\rvert\f$, L2 norm \f$\lvert p\rvert\sqrt{960}\f$, signed cell values) to `1e-12` of its scale, and wrong call order is refused. | exact lattice value (identities); refusal | `unit`, `mpi` | 1.7 / 1.7 |
 | `chdr.diagnostics.monitor-records.{serial,mpi2}` | `test_monitor_records.cpp` (138) · `ChdrMonitorRecords` (3 tests) | The normalized mismatch between the Gauss defect and its discrete formula is at most `1e-12`, and the report keeps this mismatch and the L2 norm of the defect after the live source changes. `gaussDefect` with the retained source gives the defect of the report bit for bit, collocated and staggered (Standard, R2). | exact lattice value; self-consistency | `unit`, `mpi` | 1.7 / 1.6 |
 | `chdr.diagnostics.probe.{serial,mpi2}` | `test_probe.cpp` (284) · `FourierProbe` (6 tests) | `FourierProbe` refuses invalid input, its phase equals an integer reference to `2e-15` at steps near \f$2^{52}\f$, Hann weights match \f$\sin^2(\pi n/N)\f$, (two ranks) an unowned box fails on all ranks, and a current channel after the solve \f$n\f$ holds the source written before this solve, with its time label, to `1e-14` of the term sum. | exact lattice value; refusal | `unit`, `mpi` | 1.6 / 1.7 |
@@ -584,10 +604,10 @@ and the Brewster entry with `ctest --test-dir build -R '^chdr\.interface\.long\.
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.interface.normal` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.Normal` | A TE pulse at normal incidence onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and Fresnel to `5e-3`, the invariant drifts by at most `1e-12` and equals Yee's energy at the start. | exact lattice value; continuum analytic (Fresnel) | — | 2.5 |
-| `chdr.interface.normal.mpi2` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.NormalSeam` | The same pulse and checks on two ranks with the rank seam on the material face. | exact lattice value; continuum analytic | `mpi` | 2.3 |
-| `chdr.interface.long.brewster` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.Brewster` | A TM pulse at the Brewster angle onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and \f$\lvert r\rvert\le10^{-2}\f$ against the Fresnel zero. | exact lattice value; continuum analytic | `long` | 522.5 |
-| `chdr.interface.long.oblique-dielectric.mpi2` | `test_plane_interface.cpp` (165), `InterfaceOracles.h` (241) · `PlaneInterface.ObliqueDielectricSeam` | A TM pulse from \f$\varepsilon_r=3.4\f$ at 18 degrees on two ranks: verifies that the rank seam lies on the material face, compares lattice reflection and transmission to `1e-11` and Fresnel coefficients to `1e-2`, and bounds the invariant drift by `1e-12`. | exact lattice value; continuum analytic; self-consistency | `long`, `mpi` | 174.7 |
+| `chdr.interface.normal` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.Normal` | A TE pulse at normal incidence onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and Fresnel to `5e-3`, the invariant drifts by at most `1e-12` and equals Yee's energy at the start. | exact lattice value; continuum analytic (Fresnel) | — | 2.5 |
+| `chdr.interface.normal.mpi2` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.NormalSeam` | The same pulse and checks on two ranks with the rank seam on the material face. | exact lattice value; continuum analytic | `mpi` | 2.3 |
+| `chdr.interface.long.brewster` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.Brewster` | A TM pulse at the Brewster angle onto \f$\varepsilon_r=2.13\f$: \f$r\f$ and \f$t\f$ equal the exact lattice values to `1e-11` and \f$\lvert r\rvert\le10^{-2}\f$ against the Fresnel zero. | exact lattice value; continuum analytic | `long` | 522.5 |
+| `chdr.interface.long.oblique-dielectric.mpi2` | `test_plane_interface.cpp` (164), `InterfaceOracles.h` (241) · `PlaneInterface.ObliqueDielectricSeam` | A TM pulse from \f$\varepsilon_r=3.4\f$ at 18 degrees on two ranks: verifies that the rank seam lies on the material face, compares lattice reflection and transmission to `1e-11` and Fresnel coefficients to `1e-2`, and bounds the invariant drift by `1e-12`. | exact lattice value; continuum analytic; self-consistency | `long`, `mpi` | 174.7 |
 | `chdr.interface.smoke` | `smoke.cmake` | A YAML half-space case gives the expected frames, energy rows and solve count. | smoke | `smoke` | 3.3 |
 
 ## `apps/interface-movies`: the interface-movies program
@@ -599,7 +619,7 @@ load. Run them with
 
 | Entry | Source (lines) · suite | What it checks | Reference | Labels | Time (s) |
 |---|---|---|---|---|---|
-| `chdr.interface.movies.unit.{serial,mpi2}` | `test_movie_start.cpp` (140) · `Movies` (4 tests) | All eight starts pass their placement check and misplaced starts throw; with unit face speeds the potential \f$A_n\f$ after 48 steps equals that of the library manager exactly (maximum difference zero); the TE start loads the expected components and the TM histories have weighted divergence below `1e-13`. | self-consistency; regression record (exact numerical equality) | `unit`, `mpi` | 1.9 / 1.7 |
+| `chdr.interface.movies.unit.{serial,mpi2}` | `test_movie_start.cpp` (144) · `Movies` (4 tests) | All eight starts pass their placement check and misplaced starts throw; with unit face speeds the potential \f$A_n\f$ after 48 steps equals that of the library manager exactly (maximum difference zero); the TE start loads the expected components and the TM histories have weighted divergence below `1e-13`. | self-consistency; regression record (exact numerical equality) | `unit`, `mpi` | 1.9 / 1.7 |
 | `chdr.interface.movies.smoke` | `movies-smoke.cmake` (25) | Each of the eight cases runs four steps and writes 2 field frames and an energy row for state 4. | smoke | `smoke` | 13.3 |
 
 ## `../mesh`: the mesh example
@@ -648,7 +668,8 @@ section or equation they use.
   Media*, [arXiv:1406.4780](https://arxiv.org/abs/1406.4780). Cited in
   `core/material/OwnerOracles.h`, `apps/planar-interface/InterfaceOracles.h`,
   `opt-in/diagnostics/test_interface_energy.cpp`, `test_spectral_flux.cpp`,
-  `core/solver/formulation/test_o1vs_regression.cpp` and ten files of `core/solver`.
+  `core/solver/formulation/test_o1vs_regression.cpp`, `test_plate_stack.cpp`,
+  `test_smoothing_residuals.cpp` and ten files of `core/solver`.
 - `christlieb2024GaugeConserving`: A. J. Christlieb, W. A. Sands and S. R.
   White (2025), *A Particle-in-Cell Method for Plasmas with a Generalized
   Momentum Formulation, Part III: A Family of Gauge Conserving Methods*,
@@ -680,8 +701,9 @@ section or equation they use.
   Full-Wave Simulation Tool for Free Electron Lasers*,
   [arXiv:2009.13645](https://arxiv.org/abs/2009.13645). Cited in
   `src/MaxwellSolvers/OuterLayerOracles.h`, `apps/planar-interface/InterfaceOracles.h`,
+  `core/input/check_runs.py`,
   `opt-in/diagnostics/test_probe_full.cpp`, `test_spectral_flux.cpp`, seven files of `apps/vacuum-wave` and
-  twenty files of `core/solver`.
+  twenty-one files of `core/solver`.
 - `fitzpatrick2014ClassicalElectromagnetism`: R. Fitzpatrick (2014), *Classical
   Electromagnetism*, <https://farside.ph.utexas.edu/teaching/jk1/jk1.html>.
   Cited in `core/input/check_runs.py`, `core/input/test_input.cpp`,
@@ -725,7 +747,9 @@ section or equation they use.
   J. Numer. Anal. 40, 1940–1967,
   [doi:10.1137/S0036142901397435](https://doi.org/10.1137/S0036142901397435).
   Cited in `core/solver/accuracy/MediumOracles.h`, `core/solver/support/RandomFields.h`,
-  `core/solver/mur/test_mur_stability.cpp`, `opt-in/diagnostics/test_interface_energy.cpp`.
+  `core/solver/mur/test_mur_stability.cpp`,
+  `core/solver/formulation/test_smoothing_residuals.cpp`,
+  `opt-in/diagnostics/test_interface_energy.cpp`.
 - `mohr2025Codata2022`: P. J. Mohr, D. B. Newell, B. N. Taylor and E. Tiesinga
   (2025), *CODATA Recommended Values of the Fundamental Physical Constants:
   2022*, Reviews of Modern Physics 97(2), 025002,
@@ -743,6 +767,10 @@ section or equation they use.
   and Dot Product*, SIAM Journal on Scientific Computing 26(6), 1955–1988,
   [doi:10.1137/030601818](https://doi.org/10.1137/030601818). Cited in
   `opt-in/diagnostics/test_compensated_sums.cpp`.
+- `orfanidis2016ElectromagneticWavesAntennas`: S. J. Orfanidis (2016),
+  *Electromagnetic Waves and Antennas*, Rutgers University,
+  <https://ece.rutgers.edu/orfanidis>. Cited in
+  `core/solver/formulation/test_plate_stack.cpp`.
 - `oskooi2010meep`: A. F. Oskooi, D. Roundy, M. Ibanescu, P. Bermel, J. D.
   Joannopoulos and S. G. Johnson (2010), *Meep: A flexible free-software package
   for electromagnetic simulations by the FDTD method*, Computer Physics

@@ -3,13 +3,13 @@
  */
 #pragma once
 
-#include <cmath>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <utility>
 
 #include "Manager/BaseManager.h"
+#include "core/material/Smoothing.h"
 #include "core/simulation/SimulationConfig.h"
 #include "core/solver/BoxSetup.h"
 
@@ -40,17 +40,24 @@ namespace chdr::simulation {
          * Material and field storage share one mesh and layout. The solver constructor
          * binds these fields and selects its update; initialize() clears the potential histories
          * and solve count. The explicit safety factor then sets the step used by load().
+         * @tparam Treatment Smoothing treatment of the cells that a dielectric interface cuts,
+         * a constant of the program. Without the argument it is Disabled. The sampler meets
+         * material::PermittivitySamplerFor for this treatment, as the MaterialOwner requires.
+         * The safety factor of the settings then refers to the bound of the smoothed law.
          */
-        template <material::PermittivitySampler Sampler>
+        template <class Sampler,
+                  material::SmoothingTreatment Treatment = material::SmoothingTreatment::Disabled>
+            requires material::PermittivitySamplerFor<Sampler, Treatment>
         ChDRSimulationManager(ChdrCartesianGridSettings box, Sampler samplePermittivity,
-                              ChdrSolverSettings settings = {})
+                              ChdrSolverSettings settings              = {},
+                              material::Smoothing<Treatment> smoothing = {})
             : fields_m(solver::makeBoxFieldContainer(box.cells_m, box.lengths(), box.splitAxis_m,
                                                      box.periodic_m)) {
             applyPartitionSeam(box);
             checkLocalDomain(fields_m.getFL());
             initializeFieldStorage(fields_m);
             owner_m = std::make_unique<material::MaterialOwner>(
-                fields_m.getMesh(), fields_m.getFL(), samplePermittivity);
+                fields_m.getMesh(), fields_m.getFL(), samplePermittivity, smoothing);
             solver_m = makeSolver(settings);
             solver_m->initialize();
             configureTimeStep(settings);
@@ -148,19 +155,17 @@ namespace chdr::simulation {
         /** @brief Select an explicit reference step or the configured stability fraction.
          * @details The explicit path uses the same interval as ChdrSolver::setSafetyFactor,
          * but avoids a divide/multiply round trip when preserving an existing exact step.
-         * The bound and Standard/NonStandard endpoint policy belong to ChdrSolver; no new
-         * stability formula is introduced here. Selection precedes history initialization.
+         * The bound and the Standard/NonStandard endpoint policy belong to ChdrSolver:
+         * ChdrSolver::admitsTimeStep() decides. Selection precedes history initialization.
          */
         void configureTimeStep(const ChdrSolverSettings& settings) {
             if (!settings.timeStep_m) {
                 solver_m->setSafetyFactor(settings.safetyFactor_m);
                 return;
             }
-            const double step = *settings.timeStep_m, bound = solver_m->maxStableTimeStep();
-            if (!std::isfinite(step) || step <= 0 || step > bound
-                || (Solver::stencil() == solver::Stencil::Standard && step == bound))
+            if (!solver_m->admitsTimeStep(*settings.timeStep_m))
                 throw std::invalid_argument("Explicit time step is outside the solver's interval");
-            solver_m->setTimeStepUnchecked(step);
+            solver_m->setTimeStepUnchecked(*settings.timeStep_m);
         }
 
         /** @brief Optionally place an explicit boundary between two MPI ranks before allocation.

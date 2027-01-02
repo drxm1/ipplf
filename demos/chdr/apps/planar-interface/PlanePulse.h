@@ -180,11 +180,11 @@ namespace chdr::apps::planarInterface {
             s, {{p.otherProbeIndex_m, 0, 0}, {p.otherProbeIndex_m, 0, 0}}, {{channel, 2}},
             frequencies, 0, p.gateOther_m);
         double baseline = 0;
-        run.advance(p.steps_m, [&](long long k, auto& state, const auto& owner) {
+        run.advance(p.steps_m, [&](long long k, auto& state, const auto&) {
             incident.sample();
             other.sample();
             if (k % cadence == 0 || k == p.steps_m) {
-                const auto energy     = diagnostics::potentialEnergy(state, owner);
+                const auto energy     = diagnostics::potentialEnergy(state);
                 result.scalarEnergy_m = energy.scalar_m.total();
                 if (k == 0)
                     baseline = energy.vector_m.total();

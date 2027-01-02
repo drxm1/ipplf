@@ -1,9 +1,18 @@
 find_package(GTest REQUIRED)
 include(AddIpplTest)
-add_ippl_test(test-chdr-material COMPILE_ONLY SOURCES test_owner.cpp test_halo.cpp test_derived.cpp)
+add_ippl_test(
+  test-chdr-material
+  COMPILE_ONLY
+  SOURCES
+  test_owner.cpp
+  test_halo.cpp
+  test_derived.cpp
+  test_reconstruction.cpp
+  test_projected_faces.cpp
+  test_coupled_action.cpp)
 target_link_libraries(test-chdr-material PRIVATE chdr-material chdr-testing chdr-fel-headers)
 target_compile_options(test-chdr-material PRIVATE -UNDEBUG)
-foreach(suite Owner Halo Derived)
+foreach(suite Owner Halo Derived Reconstruction ProjectedFaces CoupledAction)
   add_test(NAME chdr.material.${suite}.serial COMMAND test-chdr-material
                                                       --gtest_filter=Material${suite}.*)
   set_tests_properties(

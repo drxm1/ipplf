@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "core/solver/BoxSetup.h"
+#include "tests/core/material/UniformMap.h"
 
 namespace chdr::solver::test {
     /** @brief Require the boundary description and its speed to survive a storage reset.
@@ -57,12 +58,8 @@ namespace chdr::solver::test {
     TEST(MurFaces, PhysicalSpeedConversion) {
         auto fields = makeBoxFieldContainer({8, 6, 10}, {8, 6, 10}, 2, {false, true, true});
         initializeFieldStorage(fields);
-        const material::MaterialOwner owner(
-            fields.getMesh(), fields.getFL(),
-            KOKKOS_LAMBDA(material::CellIndex, material::Position, bool& marked) {
-                marked = false;
-                return 2.13;
-            });
+        const material::MaterialOwner owner(fields.getMesh(), fields.getFL(),
+                                            material::test::UniformMap{2.13});
         ChdrSolver<StandardSolverPeriodic> matched(fields.getJ(), fields.getE(), fields.getB(),
                                                    EBReconstructionConvention::R2,
                                                    SpatialDiscretization::Collocated, owner);

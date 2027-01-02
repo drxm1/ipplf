@@ -1,9 +1,11 @@
 # ChDR opt-in diagnostics
 
-Seven of the eight headers in this directory measure a running `ChdrSolver<Base>`
-(`core/solver/ChdrSolver.h`). They change neither its update nor its potential histories. The
-eighth, `CompensatedSums.h`, is a summation helper and measures nothing. All names are in
-namespace `chdr::diagnostics`.
+Seven of the ten headers in this directory measure a running `ChdrSolver<Base>`
+(`core/solver/ChdrSolver.h`). They change neither its update nor its potential histories. Two,
+`CoupledProduct.h` and `CoupledResiduals.h`, hold the parts of these measurements for a coupled
+permittivity matrix and take fields and coefficients without a solver. The tenth,
+`CompensatedSums.h`, is a summation helper and measures nothing. All names are in namespace
+`chdr::diagnostics`.
 
 - `Monitors.h` evaluates residuals of the discrete identities of the vacuum potential update.
 - `MonitorExpressions.h` supplies the residual arithmetic, its normalization and the reductions.
@@ -13,6 +15,11 @@ namespace `chdr::diagnostics`.
   probe record.
 - `FieldEnergy.h` sums the two discrete potential invariants of the O1-VS formulation.
 - `AlignedFieldEnergy.h` sums the electromagnetic energy of the time-aligned staggered R2 fields.
+- `CoupledProduct.h` forms the products of a coupled permittivity matrix
+  (`core/material/CoupledAction.h`) with the vector part of a potential level, with valid values
+  in the ghosts beyond an open boundary, and with the electric field.
+- `CoupledResiduals.h` holds the gauge residual and the residual of Gauss's law for such a
+  matrix.
 - `CompensatedSums.h` holds the compensated sums that `FieldEnergy.h` and `SpectralFlux.h` use.
 
 The diagnostics are opt-in. No file under `core/` includes them, and `ChdrSolver::solve()`
@@ -30,7 +37,11 @@ on the field execution space; only field halos, reduction scalars and the gather
 cross MPI. Outside the tests, `apps/planar-interface/PlanePulse.h` uses the probe and
 `potentialEnergy`, `opt-in/output/FieldRunOutput.h` uses both energies, and the E24 program
 (`experiments/E24_rigid_bunch_in_vacuum`) uses `Monitors::gauge`, `Monitors::continuity` and
-`gaussDefect`. Only tests use the `Monitors` object.
+`gaussDefect`. The residual evaluator of the E25 and E28 programs
+(`experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h`) uses `reduceResidual` and,
+for a law with factors, `potentialProduct`, `electricProduct` and the two formulas of
+`CoupledResiduals.h`. The E25 program also uses the probe and `spectralFlux`. Only tests use the
+`Monitors` object.
 
 ## Residual monitors (`Monitors.h`, `MonitorExpressions.h`)
 
@@ -131,7 +142,8 @@ decomposition; the last bits of `l2_m` and `scaleL2_m` can (deduction).
   (11)], so the vacuum residuals of an exact medium solution do not vanish. At
   \f$\varepsilon=1\f$ the generalized gauge
   \f$\nabla\cdot(\varepsilon\mathbf A)=-\chi\partial_t\phi\f$ with \f$\chi=\alpha\varepsilon^2\f$
-  [chew2014generalizedgauge, Eqs. (15), (18)] becomes
+  [chew2014generalizedgauge, Eqs. (15), (18)], which is the gauge coefficient of every solver at
+  \f$\varepsilon=1\f$, becomes
   \f$\nabla\cdot\mathbf A+\alpha\partial_t\phi=0\f$, and the O1-VS update adds
   \f$-(1-1/\alpha)D_d^+(D^-\cdot\mathbf A)\f$ to the effective source of vector component \f$d\f$
   (deduction from `O1VSOperator::curlCorrection` and `core/solver/formulation/O1VSUpdate.h`). With
@@ -455,18 +467,21 @@ summands it allocates
 
 ## Potential invariants (`FieldEnergy.h`)
 
-`potentialEnergy(solver, owner)` returns an `EnergyRecord` with the vector invariant \f$W_A\f$
-(`vector_m`) and the scalar invariant \f$W_\Phi\f$ (`scalar_m`) of the O1-VS update. With \f$a\f$,
+`potentialEnergy(solver)` returns an `EnergyRecord` with the vector invariant \f$W_A\f$
+(`vector_m`) and the scalar invariant \f$W_\Phi\f$ (`scalar_m`) of the O1-VS update.
+For a pointwise material law, with \f$a\f$,
 \f$b\f$ the vector parts and \f$\phi\f$, \f$\phi'\f$ the scalar parts of `A_n` and `A_nm1`,
 \f[W_A=\frac{\Delta V}{2}\sum_{\mathrm{owned}}\Bigl[\sum_d\varepsilon_d\Bigl(\frac{a_d-b_d}{\Delta t}\Bigr)^2
    +\sum_d(C_ha)_d(C_hb)_d+\frac{g(a)\,g(b)}{\chi}\Bigr],\f]
 \f[W_\Phi=\frac{\Delta V}{2}\sum_{\mathrm{owned}}\Bigl[\chi\Bigl(\frac{\phi-\phi'}{\Delta t}\Bigr)^2
    +\sum_d\varepsilon_d(D_d^+\phi)(D_d^+\phi')\Bigr],\f]
-with \f$\Delta V=h_xh_yh_z\f$, the harmonic face permittivity \f$\varepsilon_d\f$, the backward
-divergence \f$g=G(\varepsilon a)\f$ of the face-weighted vector potential,
-\f$\chi=\alpha\varepsilon^2\f$ with the cell permittivity, the forward differences \f$D_d^+\f$ and
-the forward curl \f$C_h\f$ [chew2014generalizedgauge, Eqs. (15)-(18); ryu2016potentialfdtd,
-Appendix A]. \f$C_ha\f$ and \f$C_hb\f$ are the raw magnetic fields of the two slots. These are the
+with \f$\Delta V=h_xh_yh_z\f$, the face permittivity \f$\varepsilon_d\f$ and the gauge coefficient
+\f$\chi\f$ that the solver evolves (`ChdrSolver::o1vsOperator()`), the backward divergence
+\f$g=G(\varepsilon a)\f$ of the face-weighted vector potential, the forward differences
+\f$D_d^+\f$ and the forward curl \f$C_h\f$ [chew2014generalizedgauge, Eqs. (15)-(18);
+ryu2016potentialfdtd, Appendix A]. Without a smoothing treatment \f$\varepsilon_d\f$ is the
+harmonic face mean, and for the uniform gauge coefficient \f$\chi=\alpha\varepsilon^2\f$ with the
+cell permittivity. \f$C_ha\f$ and \f$C_hb\f$ are the raw magnetic fields of the two slots. These are the
 cross-level invariants of the leapfrog update [kreiss2002SecondOrderWave, section 2, form before
 Eq. (2.10)], specialized to the masses and stiffness of Chew's equations
 [chew2014generalizedgauge, Eqs. (16)-(18)]. After solve \f$k\f$, \f$W_A\f$ is labelled
@@ -486,9 +501,13 @@ its drift record.
 
 Each `EnergyParts` splits its sum into `vacuum_m` and `dielectric_m`; `total()` adds them. A term
 at the scalar position is dielectric when its cell permittivity differs from one, a face term
-when \f$\varepsilon_d\ne1\f$, and an edge term when any of the four adjoining cells is
-dielectric; both interfaces of a dielectric slab therefore count as dielectric. `absolute_m` sums
-the magnitudes of the elementary terms: a cancellation scale, not an energy.
+when \f$\varepsilon_d\ne1\f$, and an edge term when the face permittivity differs from one on
+one of the four cell faces that contain the edge (`energyDetail::edgeCountsAsDielectric()`).
+For the harmonic face permittivity this holds exactly if one of the four adjoining cells is
+dielectric, apart from rounding, so both interfaces of a dielectric slab count as dielectric.
+With the treatment `Diagonal` the face permittivity beside a cut cell can differ from one on a
+single cell face. `absolute_m` sums the magnitudes of the elementary terms: a cancellation
+scale, not an energy.
 
 The rounding-error bound of a plain sum grows with the number of terms times the sum of their
 magnitudes [jeannerod2013ImprovedErrorBounds, section 1, Eq. (1.5)]; for many cells it can exceed
@@ -503,24 +522,23 @@ rank, and every rank merges them in increasing rank order, so the record is iden
 rank. Compensation reduces, but does not remove, the dependence on the partition.
 
 `potentialEnergy` throws `std::invalid_argument` unless the solver uses `MaterialFormulation::O1VS`,
-which requires the Standard stencil, the staggered reading and R2. `owner` must be the
-`MaterialOwner` passed to the solver constructor (not checked), and both potential slots need
-valid halos. The O1-VS update derives the face and inverse-square coefficient fields from that
-owner at construction, and the owner caches them; with the same owner the call allocates no field.
-It launches one device reduction over owned cells, copies no field to the host and makes one
-`MPI_Allgather`.
+which requires the Standard stencil, the staggered reading and R2. Both potential slots need
+valid halos. The function takes the law from `ChdrSolver::o1vsOperator()` and
+`ChdrSolver::coupledAction()`. It uses one device reduction over owned cells and one
+`MPI_Allgather`. With a diagonal law it allocates no field. For a coupled law see
+“Measurements with a coupled permittivity matrix” below.
 
 ## Aligned field energy (`AlignedFieldEnergy.h`)
 
 `alignedFieldEnergy(solver, owner)` approximates the electromagnetic energy at one time,
 \f$\tfrac12\int(\varepsilon\lvert\mathbf E\rvert^2+\lvert\mathbf B\rvert^2)\,dV\f$ in normalized
 units with unit permeability [ellingson2020ElectromagneticsVol2, section 3.1, Eqs. (3.20),
-(3.22)], by
+(3.22)], for a diagonal material law by
 \f[W_h=\frac{\Delta V}{2}\sum_{\mathrm{owned},d}\varepsilon_dE_d^2
    +\frac{\Delta V}{2}\sum_{\mathrm{owned},d}\overline B_d^{\,2}.\f]
 \f$W_h\f$ is the quantity to compare with a field energy; \f$W_A\f$ is the quantity that the
 update conserves. Each square is sampled at its own component position: E on positive faces with
-the harmonic face permittivity, \f$\overline{\mathbf B}\f$ on edges. These are separate volume
+the face permittivity of the solver, \f$\overline{\mathbf B}\f$ on edges. These are separate volume
 sums, not an energy density at a common point; the component-wise sums follow the discrete inner
 products of [sakkaplangkul2021YeeDispersiveMedia, section 3, Eq. (30)]. "Aligned" refers to time
 only: after solve \f$k\f$ the staggered R2 output is
@@ -539,9 +557,13 @@ Taylor expansion). `Movies.InitialFields` checks \f$W_h\ge W_A\f$ for a TE start
 
 The function throws `std::invalid_argument` unless the solver uses the staggered reading and R2;
 it does not require O1-VS. The fields must be reconstructed for the current state, and `owner`
-must be the solver's material (not checked). The first request of a face-permittivity field from
-`owner` is collective and allocates it; later requests use the cache. The call launches one
-plain-sum reduction and one `MPI_Allreduce` and returns the same value on every rank. Its
+must be the solver's material. For a solver with O1-VS the function checks this and throws
+`std::invalid_argument` for another owner: it compares the allocation of the owner's cell
+permittivity with the one that the update holds. The solver supplies the coupled law.
+For a diagonal law the function reads the face permittivities from the owner.
+The first request of a harmonic coefficient is collective and allocates it.
+The call launches one plain-sum reduction and one `MPI_Allreduce` and returns the same value on
+every rank. Its
 summation order is not fixed, so the last bits can depend on the decomposition (deduction from
 [mpi2023Standard41, section 6.9.1]).
 
@@ -552,6 +574,82 @@ electric-field time \f$(k-1/2)\Delta t\f$ of \f$W_A\f$ and \f$W_h\f$. `vacuum`, 
 `total` and `absolute` belong to \f$W_A\f$, `scalar` is \f$W_\Phi\f$ at \f$k\Delta t\f$, and
 `field_energy` is \f$W_h\f$. No column includes the flux through open faces. A nonfinite
 \f$W_A\f$ or \f$W_h\f$ stops the run with `std::runtime_error`.
+
+## Measurements with a coupled permittivity matrix (`CoupledProduct.h`, `CoupledResiduals.h`)
+
+A smoothing treatment can couple the cell faces of a cut cell. The permittivity is then the
+symmetric positive definite matrix \f$M=B^{1/2}SHSB^{1/2}\f$ of `material::CoupledAction`
+(`core/material/CoupledAction.h`), with a diagonal \f$B\f$ and at most one factor per cut cell.
+The pointwise product \f$\varepsilon_dF_d\f$ of the sections above becomes the product
+\f$MF\f$. Both energies and the residual evaluator of E25 and E28 use these products when
+`ChdrSolver::coupledAction()` is non-null.
+
+`potentialProduct(action, potential, product)` writes \f$Ma\f$ for the vector part \f$a\f$ of a
+potential level, and `velocityProduct(action, now, before, dt, product)` writes \f$Mv\f$ for
+\f$v=(a-b)/\Delta t\f$. Both form the diagonal product \f$B_dF_d\f$ in every allocated cell,
+then apply the factors, then exchange the halo once. `CoupledAction::apply()` multiplies the
+owned cell faces only. A backward divergence in the first cell of an open axis reads the cell
+face below this cell, which is a ghost beyond the boundary. No cell of the three outer layers
+of an open axis has a factor (`material::leaveOpenMarginUncut()`), so \f$B_dF_d\f$ is \f$MF\f$
+in this ghost. The velocity is formed before the product. Without underflow and overflow a
+rounded value has a relative error of at most the unit roundoff
+[jeannerod2013ImprovedErrorBounds, Eq. (1.1)]. The errors of two stored products \f$Ma\f$ and
+\f$Mb\f$ therefore enter \f$(Ma-Mb)/\Delta t\f$ divided by \f$\Delta t\f$, and they can
+dominate this difference for two close levels (deduction). Forming \f$v\f$ first avoids the
+subtraction of two rounded products.
+
+`electricProduct(action, electric, product)` writes \f$ME\f$ for the electric field. It does
+not take the ghosts of \f$E\f$ as valid, so it copies the field and calls
+`CoupledAction::apply()`. Its product is valid in the owned cells and in the ghosts of other
+ranks and of periodic images, and not in a ghost beyond an open boundary. The aligned energy
+and the residual of Gauss's law use this function.
+
+`CoupledGaugeFormula` and `CoupledGaussFormula` return, for one owned cell,
+\f[G^n=\sum_dD_d^-(MA^n)_d+\chi\,\frac{\phi^{n+1/2}-\phi^{n-1/2}}{\Delta t},\qquad
+   \Gamma^{n-1/2}=\sum_dD_d^-(ME^{n-1/2})_d-\rho^{n-1/2}\f]
+as an `Expression` with value and scale, for `reduceResidual()`. The sum of the backward
+differences \f$D_d^-\f$ is the divergence of the staggered placement [ryu2016potentialfdtd,
+Appendix A, Eq. (23) with the difference of Eq. (20)]. Each formula reads a stored product.
+The scale counts a component of the product as one term: it is the sum of the magnitudes of
+the six components, each divided by its mesh spacing, and of the other terms. For a matrix
+without a factor this is the scale of the pointwise formula. The two ratios of
+`ResidualMetrics` therefore measure the cancellation in the divergence and in the sum with the
+other terms. They do not bound the rounding error inside \f$MF\f$, where the contributions of
+the six cell faces of a cut cell to one component can cancel. So the ratio of one cell is no
+rounding ratio where the divergence reads a cell face of a cell with a factor. `cell_m` is the
+largest ratio over the evaluated cells, and is no rounding ratio when one of them is such a
+cell. The product \f$ME\f$ of `electricProduct()` is not valid in a ghost beyond an open
+boundary, so \f$\Gamma\f$ is valid in a cell that is not the first one of an open axis.
+
+`energyDetail::coupledSums()` of `FieldEnergy.h` returns the six sums of the two potential
+invariants with
+\f[\frac{2W_A}{\Delta V}=\sum_{\mathrm{owned}}\Bigl[\sum_d\bigl(v_d(Mv)_d+(C_ha)_d(C_hb)_d\bigr)
+   +\frac{g(a)\,g(b)}{\chi}\Bigr],\qquad g(a)=\sum_dD_d^-(Ma)_d,\f]
+\f[\frac{2W_\Phi}{\Delta V}=\sum_{\mathrm{owned}}\Bigl[\chi\Bigl(\frac{\phi-\phi'}{\Delta t}\Bigr)^2
+   +\sum_d(D_d^+\phi)(MD^+\phi')_d\Bigr].\f]
+These are the invariants of the section "Potential invariants" for a symmetric positive
+definite \f$M\f$. The vector equation has the mass \f$M\f$ and the symmetric stiffness
+\f$C_h^TC_h+(D^-M)^T\chi^{-1}(D^-M)\f$, and the conserved form needs a real symmetric matrix
+alone (deduction from [kreiss2002SecondOrderWave, section 2, form before Eq. (2.10)], applied
+to \f$M^{1/2}a\f$). The function evaluates \f$g(b)=g(a)-\Delta t\sum_dD_d^-(Mv)_d\f$. The
+term \f$v_d(Mv)_d\f$ of one cell face has no sign: only the sum of these terms over all cell
+faces of the mesh is not negative, and positive for a nonzero \f$v\f$. The split into vacuum
+and dielectric is a convention that the totals do not depend on. A cell term follows the
+permittivity at the cell center and a face term the diagonal, \f$B_d\ne1\f$, so a cell face of
+a cut cell with \f$B_d=1\f$ counts as vacuum. An edge term is dielectric when the diagonal
+differs from one on one of the four cell faces that contain the edge
+(`energyDetail::edgeCountsAsDielectric()`). `energyDetail::Reduction` applies the same function
+to its face permittivity, so a law without a factor has the same split in both reductions.
+
+`alignedEnergyDetail::coupledSum()` of `AlignedFieldEnergy.h` returns
+\f$\sum_d(E_d(ME)_d+\overline B_d^{\,2})\f$ over the owned cells of all ranks, with the
+time-aligned magnetic field \f$\overline B\f$ of the section above.
+
+`coupledSums()` allocates three face fields for \f$Ma\f$, \f$Mv\f$ and \f$MD^+\phi'\f$ and
+releases them on return. With factors each product makes four halo exchanges of a field with
+three components. The aligned energy uses one temporary field for the product with E.
+The residual evaluator of E25 and E28 reuses one field for the products with A and E.
+The products and reductions are collective, also on a rank without a factor.
 
 ## Tests
 
@@ -575,7 +673,8 @@ their measured maxima; `ctest -V` shows them.
 
 | CTest entry | Test file and filter | Main checks |
 |---|---|---|
-| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp`, `InterfaceEnergy.*` | O1-VS dielectric slab, \f$\varepsilon=2.13\f$, random histories, 50 source-free steps: relative drift of \f$W_A\f$ and \f$W_\Phi\f$ at most \f$10^{-12}\f$; against a run on `MPI_COMM_SELF`, bitwise equal histories and energy parts within \f$10^{-14}\f$ of the initial total; decomposition normal and tangential to the slab |
+| `chdr.diagnostics.energy.mpi2` | `test_interface_energy.cpp`, `InterfaceEnergy.*` | O1-VS dielectric slab, \f$\varepsilon=2.13\f$, random histories, 50 source-free steps: relative drift of \f$W_A\f$ and \f$W_\Phi\f$ at most \f$10^{-12}\f$; against a run on `MPI_COMM_SELF`, bitwise equal histories and energy parts within \f$10^{-14}\f$ of the initial total; decomposition normal and tangential to the slab. `alignedFieldEnergy` accepts the `MaterialOwner` of an O1-VS solver, refuses a second owner with the same map without deriving a field of it, and does not examine the owner of a solver without O1-VS |
+| `chdr.diagnostics.coupled-measurements` | `test_coupled_measurements.cpp`, `CoupledMeasurements.*` | Coupled permittivity matrices of a tilted slab, an ellipsoid and a shifted slab in a periodic box and of a tilted slab in a box with an open z axis, on rectangular cells, with each split axis and, for these four, a stored gauge coefficient that changes from cell to cell. For \f$E=M^{-1}\mathcal D\f$ and \f$\rho=D^-\mathcal D\f$ of a random \f$\mathcal D\f$ the residual of Gauss's law is at most \f$10^{-12}\f$ of its largest scale, and so is the gauge residual for \f$A=M^{-1}\mathcal D\f$ with the scalar potential that the gauge demands; a value added to the charge of one cell is the largest residual, with a negative sign; the scale of each residual equals its definition to \f$10^{-13}\f$. The vacuum and the dielectric part of both invariants of `coupledSums()` and its two sums of magnitudes equal the sums that the test forms from the definition of the regions, to \f$10^{-12}\f$ of the magnitude sums, and `coupledSum()` equals its two inner products for fields that are not zero in the ghosts. For a matrix without a factor in a box with three open axes, with the uniform gauge coefficient and potentials that are not zero in the ghosts beyond the boundary, the product of `potentialProduct()` has the bits of \f$B_da_d\f$ in every allocated cell, the six sums equal those of `energyDetail::Reduction`, and the gauge residual equals the pointwise formula and `solver::staggeredDivergence()` its definition, with its sign, in every owned cell. For the projected face permittivity of `Diagonal` with the ellipsoid in a periodic box, the six sums of `coupledSums()` without a factor equal those of `energyDetail::Reduction`; the test counts the edges whose region one of the four cell faces alone decides and requires at least one. On two ranks with the split along x the factors of the shifted slab lie on one rank |
 | `chdr.diagnostics.monitors` | `test_monitors.cpp`, `ChdrMonitors.*` | Collocated random and Nyquist data, R1, R2 and R2Prime, Standard and NonStandard: magnetic divergence and Faraday at most \f$10^{-12}\f$; a planted E error is detected; exact zeros for zero data; planted continuity values; continuity unavailable after gaps and reloads |
 | `chdr.diagnostics.monitor-records` | `test_monitor_records.cpp`, `ChdrMonitorRecords.*` | Collocated `gauss_m` at most \f$10^{-12}\f$ for each reconstruction and stencil; result unchanged after a live-source overwrite |
 | `chdr.diagnostics.probe` | `test_probe.cpp`, `FourierProbe.*` | Refusals, gate order, FMA phase against an integer reference, Hann weights and sums, collective ownership failure (two ranks only), current channel against the source written before each solve |
@@ -610,6 +709,11 @@ Other tests use the diagnostics with the solver:
   monitor acceptance at \f$\varepsilon=1\f$, \f$\alpha=1\f$ and refusal otherwise.
 - `PlaneInterface.Normal` (`chdr.interface.normal`): \f$W_A\f$ against an independent Yee sum.
 - `Movies.InitialFields` (`chdr.interface.movies.unit.*`): \f$W_h\ge W_A\f$ for a TE start state.
+- `SmoothingResiduals` (`chdr.solver.formulation.o1vs.*`): `potentialProduct` in the gauge residual
+  and in the residual of Gauss's law of a coupled law, and `potentialEnergy` in the invariants of
+  the update.
+- The checks of E25 (`chdr.experiments.e25.checks`): `potentialEnergy` and `alignedFieldEnergy` of
+  a coupled law after one solve, against the work of the source.
 
 ## Library references
 

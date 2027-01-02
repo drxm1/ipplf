@@ -18,6 +18,7 @@
 #include "OwnerOracles.h"
 #include "OwnerTestSupport.h"
 #include "core/material/O1VSCoefficients.h"
+#include "tests/core/material/UniformMap.h"
 
 namespace chdr::material::test {
     /** @brief Compare a face field over its complete allocation with the independent oracle.
@@ -28,6 +29,7 @@ namespace chdr::material::test {
     template <unsigned Axis>
     void checkFace(const MaterialOwner& owner, IndexMap map, bool periodic) {
         const auto face = owner.derive(HarmonicFace<Axis>{});
+        EXPECT_EQ(face.data(), facePermittivity<Axis>(owner).data());
         EXPECT_EQ(mismatches(face, owner.layout(),
                              [&](CellIndex global) {
                                  return faceValue(map, global, Axis, Cells,
@@ -55,6 +57,10 @@ namespace chdr::material::test {
                                              map, global, Cells, {periodic, periodic, periodic}));
                                      }),
                           0U);
+                const auto faces = facePermittivity(owner);
+                EXPECT_EQ(faces[0].data(), owner.derived<HarmonicFace<0>>().data());
+                EXPECT_EQ(faces[1].data(), owner.derived<HarmonicFace<1>>().data());
+                EXPECT_EQ(faces[2].data(), owner.derived<HarmonicFace<2>>().data());
                 checkFace<0>(owner, map, periodic);
                 checkFace<1>(owner, map, periodic);
                 checkFace<2>(owner, map, periodic);
@@ -67,19 +73,26 @@ namespace chdr::material::test {
 
     /// The same key with another type must not silently return a different rule's field.
     struct NameCollision : InverseSquare {};
+    static_assert(CachedCoefficientRule<NameCollision>);
+
+    /// The key of the cache is the name alone, so derive() must refuse a rule with data.
+    struct RuleWithData : InverseSquare {
+        double scale_m;
+    };
+    static_assert(CoefficientRule<RuleWithData> && !CachedCoefficientRule<RuleWithData>);
 
     /// Uniform 2.13 on an open grid split along x: derived() before derive() throws, a name
     /// collision throws, and every allocated cell of the x face field equals 2.13.
     TEST(MaterialDerived, CacheIdentityAndHomogeneousFaces) {
-        auto grid      = makeGrid(0, false);
-        const auto map = KOKKOS_LAMBDA(CellIndex, Position, bool& marked) {
-            marked = false;
-            return 2.13;
-        };
-        const MaterialOwner owner(grid.getMesh(), grid.getFL(), map);
+        auto grid = makeGrid(0, false);
+        const MaterialOwner owner(grid.getMesh(), grid.getFL(), UniformMap{2.13});
         EXPECT_THROW(owner.derived<InverseSquare>(), std::out_of_range);
         owner.derive(InverseSquare{});
         EXPECT_THROW(owner.derive(NameCollision{}), std::invalid_argument);
+        // A request for x alone adds just one field to epsilon and its inverse square.
+        const auto x = facePermittivity<0>(owner);
+        EXPECT_EQ(owner.allocatedBytes(), 3 * x.span() * sizeof(double));
+        EXPECT_EQ(x.data(), owner.derived<HarmonicFace<0>>().data());
         // Require the original homogeneous value in ghosts as well as owned cells.
         EXPECT_EQ(mismatches(owner.derive(HarmonicFace<0>{}), owner.layout(),
                              [](CellIndex) {

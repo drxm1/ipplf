@@ -17,15 +17,26 @@
  *   1e155, and a non-finite map; for \f$\alpha = 2\f$ at \f$\varepsilon_r\f$ = 1 and 2.13,
  *   Monitors::beforeSolve() throws std::logic_error.
  * - FiniteHarmonicFace: the x-face harmonic mean of 9e153 and 1e154 stays finite.
+ * - SolverGivesEvolvedCoefficients: \f$\chi\f$ and its reciprocal from
+ *   ChdrSolver::o1vsOperator() equal the expressions of the update bit for bit, for
+ *   \f$\alpha = 1\f$ and \f$\alpha = 2\f$ on a map with four permittivities.
+ * - CoefficientAccess: ChdrSolver::o1vsOperator() gives the views of the requested potential
+ *   level and of the owner's face fields. It refuses a potential level on another layout or
+ *   with a halo of two cells, a solver without material and a solver with the Homogeneous
+ *   update.
  *
  * CTest: chdr.solver.formulation.o1vs.serial and chdr.solver.formulation.o1vs.mpi2 run the
- * executable test-chdr-formulation without a filter, so each entry runs all six tests.
+ * executable test-chdr-formulation without a filter, so each entry runs the eight tests of this
+ * file and those of the other test files of this directory.
  */
 #include <array>
+#include <cstdint>
 #include <gtest/gtest.h>
 
 #include "core/solver/BoxSetup.h"
+#include "core/solver/formulation/O1VSOperator.h"
 #include "opt-in/diagnostics/Monitors.h"
+#include "tests/core/material/UniformMap.h"
 #include "tests/core/solver/support/CoreTestSupport.h"
 #include "tests/core/solver/support/RandomFields.h"
 
@@ -34,9 +45,29 @@ namespace {
     using namespace chdr::solver;
     using namespace chdr::solver::test;
     using namespace chdr::diagnostics;
+    using material::test::UniformMap;
     using Solver             = ChdrSolver<StandardSolverPeriodic>;
     constexpr auto R2        = EBReconstructionConvention::R2;
     constexpr auto Staggered = SpatialDiscretization::Staggered;
+
+    /// Permittivity 9e153 in the marked cells with x index below 4, and 1e154 in the others.
+    struct LargeValueMap {
+        KOKKOS_INLINE_FUNCTION double operator()(material::CellIndex cell, material::Position,
+                                                 bool& marked) const {
+            marked = cell[0] < 4;
+            return marked ? 9e153 : 1e154;
+        }
+    };
+    static_assert(material::PermittivitySampler<LargeValueMap>);
+
+    /// Whether some owned cell of the solver layout holds a nonfinite coefficient: 1 or 0.
+    double anyNonfinite(const AJFourFieldsType& field, material::ScalarFieldConstView value) {
+        const double local = coreTest::localMaximum(
+            field, KOKKOS_LAMBDA(int i, int j, int k) {
+                return Kokkos::isfinite(value(i, j, k)) ? 0.0 : 1.0;
+            });
+        return coreTest::globalMaximum(field, local);
+    }
 
     /// Compare all owned component bits, or global max error divided by global reference max.
     template <class Field>
@@ -71,12 +102,7 @@ namespace {
                     MurSpeed murSpeed            = MurSpeed::matched()) {
         auto fields = makeBoxFieldContainer({8, 6, 10}, {8, 7.8, 8}, 0, periodic);
         initializeFieldStorage(fields);
-        material::MaterialOwner owner(
-            fields.getMesh(), fields.getFL(),
-            KOKKOS_LAMBDA(material::CellIndex, material::Position, bool& marked) {
-                marked = false;
-                return epsilon;
-            });
+        material::MaterialOwner owner(fields.getMesh(), fields.getFL(), UniformMap{epsilon});
         EMFieldsType e(fields.getMesh(), fields.getFL()), b(fields.getMesh(), fields.getFL());
         Solver candidate(fields.getJ(), fields.getE(), fields.getB(), R2, Staggered, owner,
                          {MaterialFormulation::O1VS, 1}, murSpeed);
@@ -178,12 +204,7 @@ namespace {
             IpplException);
         initializeFieldStorage(fields);
         for (double epsilon : {1.0, 2.13}) {
-            material::MaterialOwner owner(
-                fields.getMesh(), fields.getFL(),
-                KOKKOS_LAMBDA(material::CellIndex, material::Position, bool& marked) {
-                    marked = false;
-                    return epsilon;
-                });
+            material::MaterialOwner owner(fields.getMesh(), fields.getFL(), UniformMap{epsilon});
             Solver solver(fields.getJ(), fields.getE(), fields.getB(), R2, Staggered, owner,
                           {MaterialFormulation::O1VS, 2});
             Monitors monitor(solver.A_n);
@@ -195,19 +216,117 @@ namespace {
     TEST(O1VS, FiniteHarmonicFace) {
         auto fields = makeBoxFieldContainer({8, 6, 10}, {8, 6, 10});
         initializeFieldStorage(fields);
-        material::MaterialOwner owner(
-            fields.getMesh(), fields.getFL(),
-            KOKKOS_LAMBDA(material::CellIndex cell, material::Position, bool& marked) {
-                marked = cell[0] < 4;
-                return marked ? 9e153 : 1e154;
-            });
-        const auto face = owner.derive(material::HarmonicFace<0>{});
-        EXPECT_EQ(coreTest::globalMaximum(
-                      fields.getJ(), coreTest::localMaximum(
-                                         fields.getJ(),
-                                         KOKKOS_LAMBDA(int i, int j, int k) {
-                                             return Kokkos::isfinite(face(i, j, k)) ? 0.0 : 1.0;
-                                         })),
-                  0);
+        material::MaterialOwner owner(fields.getMesh(), fields.getFL(), LargeValueMap{});
+        EXPECT_EQ(anyNonfinite(fields.getJ(), owner.derive(material::HarmonicFace<0>{})), 0);
+    }
+
+    /// The permittivities 1, 2.13, 3.96 and 11.7, by one rule for every rank. For 3.96 the
+    /// double \f$\varepsilon\varepsilon\f$ is not the reciprocal of the double
+    /// \f$1/(\varepsilon\varepsilon)\f$.
+    struct FourValueMap {
+        KOKKOS_INLINE_FUNCTION double operator()(material::CellIndex cell, material::Position,
+                                                 bool& marked) const {
+            const int n = (cell[0] + cell[1] + cell[2]) & 3;
+            marked      = n != 0;
+            return n == 0 ? 1.0 : n == 1 ? 2.13 : n == 2 ? 3.96 : 11.7;
+        }
+    };
+    static_assert(material::PermittivitySampler<FourValueMap>);
+
+    /// The question that CoefficientComparison answers for one cell.
+    enum class CoefficientQuestion {
+        ChiDiffers,
+        ReciprocalDiffers,
+        ChiIsNotInverse
+    };
+
+    /** @brief Answer one question about the coefficients of ChdrSolver::o1vsOperator() in one
+     * cell with 1 (yes) or 0 (no).
+     * @details ChiDiffers: O1VSOperator::chi() differs in bits from
+     * \f$(\alpha\varepsilon)\varepsilon\f$. ReciprocalDiffers: the reciprocal coefficient of
+     * the update differs in bits from \f$(1/\alpha)(1/(\varepsilon\varepsilon))\f$.
+     * ChiIsNotInverse: \f$\chi\f$ is not the reciprocal of that coefficient. The expected
+     * values come from the cell permittivity of the MaterialOwner.
+     */
+    struct CoefficientComparison {
+        O1VSOperator evolved_m;
+        material::ScalarFieldConstView epsilon_m;
+        double alpha_m;
+        CoefficientQuestion question_m;
+        KOKKOS_INLINE_FUNCTION static bool differ(double a, double b) {
+            return Kokkos::bit_cast<std::uint64_t>(a) != Kokkos::bit_cast<std::uint64_t>(b);
+        }
+        KOKKOS_INLINE_FUNCTION double operator()(int i, int j, int k) const {
+            const double e = epsilon_m(i, j, k), chi = evolved_m.chi(i, j, k);
+            const double reciprocal = evolved_m.inverseTimeDerivativeCoefficient(0, i, j, k);
+            if (question_m == CoefficientQuestion::ChiDiffers)
+                return differ(chi, alpha_m * e * e);
+            if (question_m == CoefficientQuestion::ReciprocalDiffers)
+                return differ(reciprocal, (1 / alpha_m) * (1 / (e * e)));
+            return chi != 1 / reciprocal;
+        }
+    };
+
+    /// Whether the answer is yes in some owned cell of some rank: 1 or 0.
+    double anyCell(const Solver& solver, const material::MaterialOwner& owner, double alpha,
+                   CoefficientQuestion question) {
+        const CoefficientComparison comparison{solver.o1vsOperator(solver.A_n), owner.epsilon(),
+                                               alpha, question};
+        return coreTest::globalMaximum(solver.A_n, coreTest::localMaximum(solver.A_n, comparison));
+    }
+
+    /** @brief The solver gives a measurement the coefficients that its update reads.
+     * @details Periodic box of 8 x 6 x 10 cells, FourValueMap, \f$\alpha = 1\f$ and
+     * \f$\alpha = 2\f$. In every owned cell \f$\chi\f$ and its reciprocal equal the expressions
+     * of the update bit for bit. In the cells with \f$\varepsilon = 3.96\f$ the two are not
+     * exact reciprocals of each other. A measurement therefore calls the one that stands in its
+     * formula.
+     */
+    TEST(O1VS, SolverGivesEvolvedCoefficients) {
+        auto fields = makeBoxFieldContainer({8, 6, 10}, {8, 7.8, 8});
+        initializeFieldStorage(fields);
+        material::MaterialOwner owner(fields.getMesh(), fields.getFL(), FourValueMap{});
+        for (double alpha : {1.0, 2.0}) {
+            Solver solver(fields.getJ(), fields.getE(), fields.getB(), R2, Staggered, owner,
+                          {MaterialFormulation::O1VS, alpha});
+            EXPECT_EQ(anyCell(solver, owner, alpha, CoefficientQuestion::ChiDiffers), 0);
+            EXPECT_EQ(anyCell(solver, owner, alpha, CoefficientQuestion::ReciprocalDiffers), 0);
+            EXPECT_EQ(anyCell(solver, owner, alpha, CoefficientQuestion::ChiIsNotInverse), 1);
+        }
+    }
+
+    /// The value of ChdrSolver::o1vsOperator() reads the requested potential level and the face
+    /// fields of the owner: the allocations are the same, so nothing was copied or derived anew.
+    void expectViewsOfSolver(const Solver& solver, const material::MaterialOwner& owner) {
+        for (const auto* level : {&solver.A_n, &solver.A_nm1})
+            EXPECT_EQ(solver.o1vsOperator(*level).potential_m.data(), level->getView().data());
+        const auto faces = material::facePermittivity(owner);
+        for (unsigned d = 0; d < 3; ++d)
+            EXPECT_EQ(solver.o1vsOperator(solver.A_n).face_m[d].data(), faces[d].data());
+    }
+
+    /// ChdrSolver::o1vsOperator() gives the views of both potential slots of an O1-VS solver.
+    /// It refuses a potential level on another layout or with a halo of two cells, a solver
+    /// without material (the fixture value 0) and a solver with the Homogeneous update.
+    TEST(O1VS, CoefficientAccess) {
+        auto fields = makeBoxFieldContainer({8, 6, 10}, {8, 7.8, 8});
+        auto other  = makeBoxFieldContainer({8, 6, 10}, {8, 7.8, 8});
+        initializeFieldStorage(fields);
+        initializeFieldStorage(other);
+        {
+            material::MaterialOwner owner(fields.getMesh(), fields.getFL(), FourValueMap{});
+            Solver solver(fields.getJ(), fields.getE(), fields.getB(), R2, Staggered, owner,
+                          {MaterialFormulation::O1VS, 1});
+            expectViewsOfSolver(solver, owner);
+            EXPECT_THROW(solver.o1vsOperator(other.getJ()), IpplException);
+            AJFourFieldsType wide;
+            wide.initialize(fields.getMesh(), fields.getFL(), 2);
+            EXPECT_THROW(solver.o1vsOperator(wide), IpplException);
+        }
+        for (double epsilon : {0.0, 2.13}) {
+            auto solver = coreTest::makeTestSolver<StandardSolverPeriodic>(
+                fields.getJ(), fields.getE(), fields.getB(), R2, Staggered, epsilon);
+            EXPECT_THROW(solver->o1vsOperator(solver->A_n), IpplException);
+        }
     }
 }  // namespace

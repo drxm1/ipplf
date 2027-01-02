@@ -58,10 +58,9 @@ namespace chdr::apps::planarInterface {
             },
             local);
         MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, s.A_n.getLayout().comm);
-        const auto h          = s.A_n.get_mesh().getMeshSpacing();
-        const double residual = 0.5 * h[0] * h[1] * h[2] * total
-                                    / diagnostics::potentialEnergy(s, owner).vector_m.total()
-                                - 1;
+        const auto h = s.A_n.get_mesh().getMeshSpacing();
+        const double residual =
+            0.5 * h[0] * h[1] * h[2] * total / diagnostics::potentialEnergy(s).vector_m.total() - 1;
         if (ippl::Comm->rank() == 0)
             std::cout << std::setprecision(17) << "Y/W_A-1=" << residual << '\n';
         EXPECT_LE(std::abs(residual), 1e-12);

@@ -5,11 +5,13 @@
 #include "Ippl.h"
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <typeindex>
 #include <unordered_map>
 
@@ -20,7 +22,6 @@ namespace chdr::material {
     using ScalarFieldConstView = ScalarField::view_type::const_type;
     using CellIndex            = ippl::Vector<int, 3>;
     using Position             = ippl::Vector<double, 3>;
-    using Policy               = Kokkos::MDRangePolicy<Kokkos::Rank<3>>;
 
     using EpsilonrType = double;
     /// Require const invocation with the material sampling arguments and an exact double result.
@@ -29,6 +30,78 @@ namespace chdr::material {
         requires(const T& sample, const CellIndex& cellIdx, bool& marked) {
             { sample(cellIdx, Position{}, marked) } -> std::same_as<EpsilonrType>;
         };
+
+    /** @brief The same scalar material map evaluated at any position inside the domain.
+     * @details The operator must be deterministic and callable on the device. At a cell center
+     * it must return the bits of the index-based sampler. Only the latter marks cells.
+     */
+    template <class T>
+    concept PermittivityFunction = requires(const T& sample, const Position& point) {
+        { sample(point) } -> std::same_as<EpsilonrType>;
+    };
+
+    /** @brief Treatment of the cells that a dielectric interface cuts.
+     * @details Disabled gives every cell the permittivity of its center, and the solver evolves
+     * the harmonic face permittivity of these values (HarmonicFace). Diagonal replaces that
+     * coefficient at each cell face beside a cut cell by the projected permittivity of
+     * projectedPermittivity(). TwoColor uses the matrix of coupledLaw() on the cell faces.
+     * A cell is cut if the reconstruction finds one interface plane in it
+     * (reconstruction::CellKind::Cut).
+     */
+    enum class SmoothingTreatment {
+        Disabled,
+        Diagonal,
+        TwoColor
+    };
+
+    /** @brief A permittivity sampler that the given treatment can use.
+     * @details Disabled reads the cell centers only and accepts every PermittivitySampler. A
+     * treatment that reconstructs interfaces evaluates the map between the cell centers too, so
+     * its sampler also satisfies PermittivityFunction.
+     */
+    template <class Sampler, SmoothingTreatment Treatment>
+    concept PermittivitySamplerFor =
+        PermittivitySampler<Sampler>
+        && (Treatment == SmoothingTreatment::Disabled || PermittivityFunction<Sampler>);
+
+    /// Stable host label of a treatment for run records.
+    inline const char* smoothingTreatmentName(SmoothingTreatment treatment) {
+        switch (treatment) {
+            case SmoothingTreatment::Disabled:
+                return "disabled";
+            case SmoothingTreatment::Diagonal:
+                return "diagonal";
+            case SmoothingTreatment::TwoColor:
+                return "two_color";
+        }
+        return "unknown";
+    }
+
+    /** @brief Select a smoothing treatment at compile time, as the last argument of the
+     * constructor of MaterialOwner.
+     * @details Only declared here. core/material/Smoothing.h defines it together with the
+     * constructor that it selects, so a program that names a treatment includes that header.
+     */
+    template <SmoothingTreatment Treatment>
+    struct Smoothing;
+    class CoupledAction;
+
+    /** @brief Numbers of owned cells with a dielectric interface, over all ranks.
+     * @details All three are zero for an owner without a smoothing treatment, which looks for
+     * no interface.
+     */
+    struct InterfaceCounts {
+        /// Cells with one reconstructed interface plane.
+        std::uint64_t cut_m = 0;
+        /// Cells with jumps of the permittivity that admit no single plane. They keep the
+        /// permittivity of their center.
+        std::uint64_t flagged_m = 0;
+        /// Cut cells in the outer layers of an open axis. They are treated as uncut.
+        std::uint64_t margin_m = 0;
+
+        /// Cut cells outside the margin. The treatment is in effect if this number is not zero.
+        std::uint64_t smoothed() const { return cut_m - margin_m; }
+    };
 
     /** @brief Global statistics of the owned relative-permittivity samples in epsilon_m, excluding
      * ghosts.
@@ -39,6 +112,12 @@ namespace chdr::material {
      *
      * It considers the `relative permittivity` values stored in `epsilon_m`,
      * sampled by a map functor at cell centres.
+     *
+     * For an owner with a smoothing treatment other than Disabled, minimum_m, maximum_m and
+     * allFinite_m also cover every position between the cell centers that the interface
+     * reconstruction evaluated. A body that no cell center meets can then still make the map
+     * inhomogeneous, if the reconstruction evaluates a position inside it. The marked count and
+     * both checksums describe the centers in every case.
      */
     struct MapStatistics {
         /// Extrema of finite values, e.g. {1, 2.13} if it contains both vacuum and the 2.13=epsilon
@@ -75,9 +154,15 @@ namespace chdr::material {
     struct TwoMaterialMap {
         Geometry geometry_m;
         double inside_m, outside_m;
-        KOKKOS_INLINE_FUNCTION double operator()(CellIndex, Position centre, bool& marked) const {
-            marked = geometry_m.contains(centre[0], centre[1], centre[2]);
+        KOKKOS_INLINE_FUNCTION double operator()(CellIndex, Position center, bool& marked) const {
+            marked = geometry_m.contains(center[0], center[1], center[2]);
             return marked ? inside_m : outside_m;
+        }
+
+        /// Use the same geometry for the probes inside a cell.
+        KOKKOS_INLINE_FUNCTION double operator()(Position point) const {
+            bool marked = false;
+            return (*this)(CellIndex{}, point, marked);
         }
     };
 
@@ -146,13 +231,6 @@ namespace chdr::material {
             return result;
         }
 
-        /// Include the one ghost layer, edges and corners, excluding view padding.
-        inline Policy allocationPolicy(const ScalarField& field) {
-            const auto view = field.getView();
-            return Policy({0, 0, 0},
-                          {int(view.extent(0)), int(view.extent(1)), int(view.extent(2))});
-        }
-
         /// Refuse insufficient local extents collectively before allocating fields.
         inline Layout& checkedLayout(Layout& layout) {
             const auto local = layout.getLocalNDIndex();
@@ -209,7 +287,7 @@ namespace chdr::material {
                 const int end = int(view.extent(axis)) - 1;
                 // Include transverse ghosts so edges and corners are filled too.
                 Kokkos::parallel_for(
-                    "Extend physical material", allocationPolicy(field),
+                    "Extend physical material", ippl::getRangePolicy(view),
                     KOKKOS_LAMBDA(int i, int j, int k) {
                         CellIndex source(i, j, k);
                         if (low && source[axis] == 0)
@@ -298,6 +376,33 @@ namespace chdr::material {
 
     }  // namespace detail
 
+    /** @brief A device functor that gives one coefficient from the cell permittivity.
+     * @details The call takes the permittivity view with valid ghosts and the local allocation
+     * indices of a cell. ForwardAxis is a constant of the type int. It is -1 for a coefficient
+     * at the cell center. It is 0, 1 or 2 for a rule that reads the cell and its next neighbor
+     * along that axis; the value then belongs to the positive cell face normal to the axis,
+     * and MaterialOwner::fixLowerFace() corrects it at a lower boundary.
+     * MaterialOwner::evaluate() takes such a rule. The rule is copied into device kernels, and
+     * it may hold data.
+     */
+    template <class T>
+    concept CoefficientRule =
+        std::copy_constructible<T>
+        && requires(const T& rule, const ScalarFieldConstView& epsilon, int i) {
+               { rule(epsilon, i, i, i) } -> std::convertible_to<double>;
+               requires std::same_as<decltype(T::ForwardAxis), const int>;
+               requires T::ForwardAxis >= -1 && T::ForwardAxis <= 2;
+           };
+
+    /** @brief A coefficient rule that MaterialOwner::derive() stores under the key Name.
+     * @details The key does not see the data of a rule object. So the rule must be stateless,
+     * and the concept refuses a rule with a non-static data member.
+     */
+    template <class T>
+    concept CachedCoefficientRule = CoefficientRule<T> && std::is_empty_v<T> && requires {
+        { T::Name } -> std::convertible_to<std::string>;
+    };
+
     /** @brief Own a static cell map and cache coefficient fields by rule name.
      * @details Construction and the first derive call for a rule are collective.
      * Every rank must use the same map/rule and call order. The caller's mesh and
@@ -325,6 +430,27 @@ namespace chdr::material {
             detail::synchronize(epsilon_m);
             verify(samplePermittivity);
         }
+
+        /** @brief Construct the cell map as above, then prepare the selected smoothing treatment.
+         * @param samplePermittivity For a treatment other than Disabled it also satisfies
+         * PermittivityFunction. Its position overload must return the bits of the cell sampler
+         * at every cell center.
+         * @details Defined in core/material/Smoothing.h. Disabled adds nothing to the
+         * three-argument constructor. Collective.
+         * @throws std::invalid_argument On all ranks, if a treatment other than Disabled
+         * evaluates a value that is not finite and positive, or if the position overload of the
+         * sampler disagrees with its cell overload (reconstruction::reconstruct()). Also for
+         * TwoColor, if a cell outside the margin of the open axes is cut and a periodic axis has
+         * an odd number of cells (coupledLaw()).
+         * @throws std::overflow_error On all ranks, if one rank has more interface cells than
+         * its local index holds.
+         * @throws std::runtime_error On all ranks, for TwoColor, if a factor of any rank is not
+         * positive and finite (coupledLaw()).
+         */
+        template <class Sampler, SmoothingTreatment Treatment>
+            requires PermittivitySamplerFor<Sampler, Treatment>
+        MaterialOwner(Mesh& mesh, Layout& layout, const Sampler& samplePermittivity,
+                      Smoothing<Treatment>);
         MaterialOwner(const MaterialOwner&)            = delete;
         MaterialOwner& operator=(const MaterialOwner&) = delete;
         MaterialOwner(MaterialOwner&&)                 = delete;
@@ -337,6 +463,42 @@ namespace chdr::material {
         Mesh& mesh() const { return epsilon_m.get_mesh(); }
         Layout& layout() const { return epsilon_m.getLayout(); }
 
+        /// Treatment that the constructor was given. Disabled without a Smoothing argument.
+        SmoothingTreatment requestedTreatment() const { return requested_m; }
+        /** @brief Treatment that is in effect for this map.
+         * @details The requested treatment if at least one cell of any rank is cut outside the
+         * margin of the open axes, and Disabled otherwise. The decision reads the count of cut
+         * cells and compares no face value. With Disabled the owner holds no field of a
+         * smoothing treatment, and material::facePermittivity() gives the harmonic rule.
+         */
+        SmoothingTreatment effectiveTreatment() const {
+            return diagonal_m[0] ? requested_m : SmoothingTreatment::Disabled;
+        }
+        /// Cut, flagged and margin cells that the requested treatment found.
+        const InterfaceCounts& interfaceCounts() const { return counts_m; }
+        /** @brief The law of the coupled cell faces, or null if no cell has a factor.
+         * @details The decision is the same on every rank. A cut cell can change the
+         * diagonal B without giving a factor (material::FactorVectors). Thus a null result
+         * does not imply that smoothing is disabled. The pointer belongs to this owner.
+         */
+        const CoupledAction* coupledAction() const { return coupled_m.get(); }
+
+        /** @brief The diagonal permittivity of the effective treatment on the cell faces normal to
+         * one axis.
+         * @details Entry \f$\mathbf i\f$ belongs to the positive cell face of cell
+         * \f$\mathbf i\f$, with valid ghosts. For TwoColor this gives B in
+         * \f$M=B^{1/2}SHSB^{1/2}\f$. B alone describes M only if coupledAction() is null.
+         * A measurement that needs one permittivity per cell face calls facePermittivity().
+         * @throws std::out_of_range If effectiveTreatment() is Disabled, or if axis is not 0, 1
+         * or 2.
+         */
+        ScalarFieldConstView diagonalFace(unsigned axis) const {
+            const auto& field = diagonal_m.at(axis);
+            if (!field)
+                throw std::out_of_range("No smoothing treatment is in effect for this map");
+            return field->getView();
+        }
+
         /** @brief Return the cached common relative permittivity, without communication.
          * @throws std::invalid_argument If the cached extrema fail homogeneous().
          * @details Returning the sampled minimum preserves its bits; no mean is formed.
@@ -348,7 +510,7 @@ namespace chdr::material {
         }
 
         /** @brief Compute a coefficient field from epsilon once, then reuse its allocation.
-         * @details Rule supplies static Name and a device-callable
+         * @details A CachedCoefficientRule supplies static Name and a device-callable
          * double operator()(ScalarFieldConstView,int,int,int). Indices are local
          * allocation indices; the input already includes valid epsilon ghosts.
          * The rule runs on owned cells before its output ghosts are synchronized.
@@ -367,10 +529,22 @@ namespace chdr::material {
          * Returned views retain their allocation as described by the class contract.
          * @throws std::invalid_argument If Name already belongs to another rule type.
          */
-        template <class Rule>
+        template <CachedCoefficientRule Rule>
         ScalarFieldConstView derive(const Rule& rule) const {
             if (cache_m.count(Rule::Name))
                 return derived<Rule>();
+            cache_m.emplace(Rule::Name, CacheEntry{typeid(Rule), evaluate(rule)});
+            return derived<Rule>();
+        }
+
+        /** @brief Evaluate a coefficient rule into a new field, without the cache.
+         * @details The rule runs on owned cells. Then the ghosts are synchronized and the lower
+         * boundary face is corrected, as described for derive(). The caller owns the field and
+         * may change it. This is for setup code that builds another field from a rule. A
+         * consumer of a coefficient calls derive(). Collective.
+         */
+        template <CoefficientRule Rule>
+        std::unique_ptr<ScalarField> evaluate(const Rule& rule) const {
             auto field        = std::make_unique<ScalarField>(mesh(), layout());
             const auto output = field->getView();
             const auto input  = epsilon();
@@ -379,8 +553,7 @@ namespace chdr::material {
                 KOKKOS_LAMBDA(int i, int j, int k) { output(i, j, k) = rule(input, i, j, k); });
             detail::synchronize(*field);
             fixLowerFace(*field, rule);
-            cache_m.emplace(Rule::Name, CacheEntry{typeid(Rule), std::move(field)});
-            return derived<Rule>();
+            return field;
         }
 
         /** @brief Retrieve an already cached coefficient without communication or allocation.
@@ -389,7 +562,7 @@ namespace chdr::material {
          * @throws std::out_of_range If no field with Rule::Name has been derived.
          * @throws std::invalid_argument If that name belongs to another rule type.
          */
-        template <class Rule>
+        template <CachedCoefficientRule Rule>
         ScalarFieldConstView derived() const {
             const auto found = cache_m.find(Rule::Name);
             if (found == cache_m.end())
@@ -399,12 +572,15 @@ namespace chdr::material {
             return found->second.field_m->getView();
         }
 
-        /// Local allocation spans, including halos and cached fields, in bytes.
+        /// Local allocation spans in bytes including halos, cached fields, the diagonal B,
+        /// factors and active cell faces. Work fields of the solver are separate.
         std::uint64_t allocatedBytes() const {
             std::uint64_t spans = epsilon().span();
             for (const auto& entry : cache_m)
                 spans += entry.second.field_m->getView().span();
-            return spans * sizeof(double);
+            for (const auto& field : diagonal_m)
+                spans += field ? field->getView().span() : 0;
+            return spans * sizeof(double) + couplingBytes_m;
         }
 
     private:
@@ -416,6 +592,15 @@ namespace chdr::material {
         ScalarField epsilon_m;
         MapStatistics statistics_m;
         mutable std::unordered_map<std::string, CacheEntry> cache_m;
+        SmoothingTreatment requested_m = SmoothingTreatment::Disabled;
+        InterfaceCounts counts_m;
+        /// Face fields of the effective treatment along x, y and z. All null for Disabled. They
+        /// are no entries of cache_m, whose names belong to rules of the center values alone.
+        std::array<std::unique_ptr<ScalarField>, 3> diagonal_m;
+        /// The owner header needs only the declaration of CoupledAction. Smoothing.h has
+        /// the complete type when it creates the action and counts the bytes of its lists.
+        std::shared_ptr<const CoupledAction> coupled_m;
+        std::uint64_t couplingBytes_m = 0;
 
     public:
         // NVCC requires public enclosing functions for extended device lambdas.
@@ -439,7 +624,7 @@ namespace chdr::material {
             const auto view        = epsilon();
             std::uint64_t bad      = 0;
             Kokkos::parallel_reduce(
-                "Verify complete material", detail::allocationPolicy(epsilon_m),
+                "Verify complete material", ippl::getRangePolicy(view),
                 KOKKOS_LAMBDA(int i, int j, int k, std::uint64_t& errors) {
                     const auto source = coordinates.source(coordinates.global(i, j, k));
                     bool marked       = false;
@@ -471,7 +656,7 @@ namespace chdr::material {
          * periodic and inter-rank faces already have their exchanged coefficients.
          * @pre The field was produced by this rule and synchronize() has completed.
          */
-        template <class Rule>
+        template <CoefficientRule Rule>
         void fixLowerFace(ScalarField& field, Rule rule) const {
             if constexpr (Rule::ForwardAxis >= 0) {
                 constexpr unsigned Axis = Rule::ForwardAxis;
@@ -482,7 +667,7 @@ namespace chdr::material {
                 const auto output = field.getView();
                 const auto input  = epsilon();
                 Kokkos::parallel_for(
-                    "Derive lower boundary face", detail::allocationPolicy(field),
+                    "Derive lower boundary face", ippl::getRangePolicy(output),
                     KOKKOS_LAMBDA(int i, int j, int k) {
                         if (CellIndex(i, j, k)[Axis] == 0)
                             output(i, j, k) = rule(input, i, j, k);

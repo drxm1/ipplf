@@ -44,8 +44,8 @@ namespace chdr::experiments::e28 {
      */
     class Observation {
     public:
-        Observation(Solver& solver, const material::MaterialOwner& owner, e24::SourceWriter writer,
-                    OutputPlaces places, const RunPlan& plan, int lastSolve,
+        Observation(Solver& solver, e24::SourceWriter writer, OutputPlaces places,
+                    const RunPlan& plan, int lastSolve,
                     const simulation::ChdrCartesianGridSettings& grid, const std::string& directory)
             : places_m(std::move(places))
             , lastSolve_m(lastSolve)
@@ -54,7 +54,7 @@ namespace chdr::experiments::e28 {
             , directory_m(directory)
             , frames_m(directory, communicator(solver))
             , wholeBox_m(wholeBoxWriter(directory, grid, plan, communicator(solver)))
-            , residuals_m(solver, owner, std::move(writer))
+            , residuals_m(solver, std::move(writer))
             , residualTable_m(directory, "residuals.csv", "step,quantity,time,r_max,r_2",
                               communicator(solver), "E28") {}
 
@@ -164,8 +164,8 @@ namespace chdr::experiments::e28 {
         const double integralError = loadStart(simulation, plan);
         auto writer                = installSource(simulation, plan);
         output::prepareRunDirectory(request.outputDirectory_m, solver.A_n.getLayout().comm);
-        Observation observation(solver, simulation.material(), std::move(writer), std::move(places),
-                                plan, lastSolve, grid, request.outputDirectory_m);
+        Observation observation(solver, std::move(writer), std::move(places), plan, lastSolve, grid,
+                                request.outputDirectory_m);
         simulation.advance(lastSolve,
                            [&](long long, Solver& state, const material::MaterialOwner&) {
                                observation.observe(state);

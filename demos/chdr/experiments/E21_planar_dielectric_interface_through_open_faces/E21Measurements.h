@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <stdexcept>
 
+#include "core/material/O1VSCoefficients.h"
 #include "opt-in/diagnostics/AlignedFieldEnergy.h"
 
 namespace chdr::experiments::e21 {
@@ -24,14 +25,6 @@ namespace chdr::experiments::e21 {
     };
 
     namespace measurementDetail {
-        /// Use the positive-face permittivities cached by the O1VS update, as in E19.meas02.
-        inline Kokkos::Array<material::ScalarFieldConstView, 3> permittivities(
-            const material::MaterialOwner& owner) {
-            return {owner.derive(material::HarmonicFace<0>{}),
-                    owner.derive(material::HarmonicFace<1>{}),
-                    owner.derive(material::HarmonicFace<2>{})};
-        }
-
         /// A common index offset requires one rank and equal spacing along every axis.
         inline void checkComparisonGeometry(EMFieldsType& small, EMFieldsType& reference,
                                             int marginCells, const DifferenceMap& map) {
@@ -83,8 +76,9 @@ namespace chdr::experiments::e21 {
      * @details E21.meas01 and E21.meas02 apply the component energy of E19.meas02
      * to the fields and their differences. The density uses
      * [ellingson2020ElectromagneticsVol2, Eqs. (3.20), (3.22)] as in alignedFieldEnergy.
-     * Each component retains its own harmonic-face permittivity and belongs to its
-     * storing cell. Side 1 contains cells whose center has x below interfaceX.
+     * Each electric component uses the harmonic permittivity at its positive cell face.
+     * Each component belongs to its storing cell. Side 1 contains cells whose center has
+     * x below interfaceX.
      * The reference index is the small-box index plus marginCells in every axis.
      * Both fields must have the same LevelContract and step index, with R2 reconstruction.
      * The caller enables the map only for steps 1 through comparison_steps.
@@ -100,7 +94,7 @@ namespace chdr::experiments::e21 {
         const auto e = electric.getView(), b = magnetic.getView();
         const auto referenceE  = referenceElectric.getView(),
                    referenceB  = referenceMagnetic.getView();
-        const auto epsilon     = measurementDetail::permittivities(owner);
+        const auto epsilon     = material::facePermittivity(owner);
         const auto h           = electric.get_mesh().getMeshSpacing();
         const double originX   = electric.get_mesh().getOrigin()[0];
         const int ghost        = electric.getNghost(),
@@ -160,7 +154,7 @@ namespace chdr::experiments::e21 {
                                                   const material::MaterialOwner& owner,
                                                   double interfaceX) {
         const auto e = electric.getView(), b = magnetic.getView();
-        const auto epsilon   = measurementDetail::permittivities(owner);
+        const auto epsilon   = material::facePermittivity(owner);
         const auto h         = electric.get_mesh().getMeshSpacing();
         const double originX = electric.get_mesh().getOrigin()[0];
         const int ghost      = electric.getNghost();

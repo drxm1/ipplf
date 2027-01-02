@@ -9,6 +9,7 @@
 #include "core/base/SpatialDimension.h"
 #include "core/material/MaterialOwner.h"
 #include "core/solver/ChdrSolver.h"
+#include "tests/core/material/UniformMap.h"
 
 static_assert(
     chdr::SpatialDim == 3,
@@ -32,13 +33,8 @@ namespace chdr::solver::coreTest {
         using Solver = ChdrSolver<PotentialSolverBase>;
         if (epsilon == 0)
             return std::make_unique<Solver>(source, electric, magnetic, reconstruction, reading);
-        const chdr::material::MaterialOwner material(
-            source.get_mesh(), source.getLayout(),
-            KOKKOS_LAMBDA(ippl::Vector<int, SpatialDim>, ippl::Vector<double, SpatialDim>,
-                          bool& marked) {
-                marked = false;
-                return epsilon;
-            });
+        const chdr::material::MaterialOwner material(source.get_mesh(), source.getLayout(),
+                                                     material::test::UniformMap{epsilon});
         return std::make_unique<Solver>(source, electric, magnetic, reconstruction, reading,
                                         material);
     }

@@ -20,6 +20,7 @@ namespace chdr::material {
             return 1 / (eps(i, j, k) * eps(i, j, k));
         }
     };
+    static_assert(CachedCoefficientRule<InverseSquare>);
 
     /** @brief Harmonic permittivity at the positive face normal to axis d.
      * @details The interface lies midway between centre samples, giving
@@ -52,4 +53,33 @@ namespace chdr::material {
             return Kokkos::isfinite(product) ? product / (a + b) : 2 / (1 / a + 1 / b);
         }
     };
+    static_assert(CachedCoefficientRule<HarmonicFace<0>> && CachedCoefficientRule<HarmonicFace<1>>
+                  && CachedCoefficientRule<HarmonicFace<2>>);
+
+    /** @brief Permittivity of the evolved material law at the positive cell face normal to axis d.
+     * @details Entry \f$\mathbf i\f$ stores \f$\varepsilon_d\f$ at
+     * \f$\mathbf i+\tfrac12\mathbf e_d\f$, the position of \f$A_d\f$ and \f$E_d\f$
+     * in staggered O1-VS. Without an effective smoothing treatment their weight is the
+     * harmonic mean of the two adjacent cell values [eymard2000FiniteVolume, section 7.1,
+     * Example 7.1, p. 22], and the first request for an axis is collective. With an effective
+     * treatment it is the face field that the owner formed at construction. The owner decides
+     * this once for the whole map and not for each cell face.
+     * The update and the measurements share the returned field, including its ghosts.
+     * @throws std::invalid_argument If any cell has a factor. A coupled law requires the
+     * whole product with the permittivity matrix (MaterialOwner::coupledAction()).
+     * @see HarmonicFace, MaterialOwner::derive, MaterialOwner::diagonalFace
+     */
+    template <unsigned d>
+    ScalarFieldConstView facePermittivity(const MaterialOwner& owner) {
+        if (owner.coupledAction())
+            throw std::invalid_argument("A coupled law has no scalar permittivity per cell face");
+        return owner.effectiveTreatment() == SmoothingTreatment::Disabled
+                   ? owner.derive(HarmonicFace<d>{})
+                   : owner.diagonalFace(d);
+    }
+
+    /// Request the x, y and z face permittivities in order. Each cache miss is collective.
+    inline Kokkos::Array<ScalarFieldConstView, 3> facePermittivity(const MaterialOwner& owner) {
+        return {facePermittivity<0>(owner), facePermittivity<1>(owner), facePermittivity<2>(owner)};
+    }
 }  // namespace chdr::material
