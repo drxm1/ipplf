@@ -20,6 +20,7 @@ namespace chdr::material {
             return 1 / (eps(i, j, k) * eps(i, j, k));
         }
     };
+    static_assert(CachedCoefficientRule<InverseSquare>);
 
     /** @brief Harmonic permittivity at the positive face normal to axis d.
      * @details The interface lies midway between centre samples, giving
@@ -52,6 +53,8 @@ namespace chdr::material {
             return Kokkos::isfinite(product) ? product / (a + b) : 2 / (1 / a + 1 / b);
         }
     };
+    static_assert(CachedCoefficientRule<HarmonicFace<0>> && CachedCoefficientRule<HarmonicFace<1>>
+                  && CachedCoefficientRule<HarmonicFace<2>>);
 
     /** @brief Permittivity of the evolved material law at the positive cell face normal to axis d.
      * @details Entry \f$\mathbf i\f$ stores \f$\varepsilon_d\f$ at

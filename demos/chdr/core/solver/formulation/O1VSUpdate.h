@@ -27,6 +27,8 @@ namespace chdr::solver {
             return majorant_m(i, j, k) / op_m.chi(i, j, k);
         }
     };
+    static_assert(CellValue<RatioToChi<ScalarStiffnessBound>>
+                  && CellValue<RatioToChi<CoupledStiffnessBound>>);
 
     /// The local gauge parameter \f$\chi_{\mathbf i}/\varepsilon_{\mathbf i}^2\f$ of one cell,
     /// with \f$\chi\f$ as O1VSUpdate evolves it (GaugeCoefficient).
@@ -60,6 +62,8 @@ namespace chdr::solver {
                        : uniform_m.inverseTimeDerivativeCoefficient(0, i, j, k);
         }
     };
+    static_assert(material::CoefficientRule<RaisedInverseChi<ScalarStiffnessBound>>
+                  && material::CoefficientRule<RaisedInverseChi<CoupledStiffnessBound>>);
 
     /// Reciprocal of a cell field, for example of one face permittivity.
     struct Reciprocal {

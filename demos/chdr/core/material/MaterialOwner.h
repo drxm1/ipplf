@@ -11,6 +11,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <typeindex>
 #include <unordered_map>
 
@@ -375,6 +376,33 @@ namespace chdr::material {
 
     }  // namespace detail
 
+    /** @brief A device functor that gives one coefficient from the cell permittivity.
+     * @details The call takes the permittivity view with valid ghosts and the local allocation
+     * indices of a cell. ForwardAxis is a constant of the type int. It is -1 for a coefficient
+     * at the cell center. It is 0, 1 or 2 for a rule that reads the cell and its next neighbor
+     * along that axis; the value then belongs to the positive cell face normal to the axis,
+     * and MaterialOwner::fixLowerFace() corrects it at a lower boundary.
+     * MaterialOwner::evaluate() takes such a rule. The rule is copied into device kernels, and
+     * it may hold data.
+     */
+    template <class T>
+    concept CoefficientRule =
+        std::copy_constructible<T>
+        && requires(const T& rule, const ScalarFieldConstView& epsilon, int i) {
+               { rule(epsilon, i, i, i) } -> std::convertible_to<double>;
+               requires std::same_as<decltype(T::ForwardAxis), const int>;
+               requires T::ForwardAxis >= -1 && T::ForwardAxis <= 2;
+           };
+
+    /** @brief A coefficient rule that MaterialOwner::derive() stores under the key Name.
+     * @details The key does not see the data of a rule object. So the rule must be stateless,
+     * and the concept refuses a rule with a non-static data member.
+     */
+    template <class T>
+    concept CachedCoefficientRule = CoefficientRule<T> && std::is_empty_v<T> && requires {
+        { T::Name } -> std::convertible_to<std::string>;
+    };
+
     /** @brief Own a static cell map and cache coefficient fields by rule name.
      * @details Construction and the first derive call for a rule are collective.
      * Every rank must use the same map/rule and call order. The caller's mesh and
@@ -482,7 +510,7 @@ namespace chdr::material {
         }
 
         /** @brief Compute a coefficient field from epsilon once, then reuse its allocation.
-         * @details Rule supplies static Name and a device-callable
+         * @details A CachedCoefficientRule supplies static Name and a device-callable
          * double operator()(ScalarFieldConstView,int,int,int). Indices are local
          * allocation indices; the input already includes valid epsilon ghosts.
          * The rule runs on owned cells before its output ghosts are synchronized.
@@ -501,7 +529,7 @@ namespace chdr::material {
          * Returned views retain their allocation as described by the class contract.
          * @throws std::invalid_argument If Name already belongs to another rule type.
          */
-        template <class Rule>
+        template <CachedCoefficientRule Rule>
         ScalarFieldConstView derive(const Rule& rule) const {
             if (cache_m.count(Rule::Name))
                 return derived<Rule>();
@@ -515,7 +543,7 @@ namespace chdr::material {
          * may change it. This is for setup code that builds another field from a rule. A
          * consumer of a coefficient calls derive(). Collective.
          */
-        template <class Rule>
+        template <CoefficientRule Rule>
         std::unique_ptr<ScalarField> evaluate(const Rule& rule) const {
             auto field        = std::make_unique<ScalarField>(mesh(), layout());
             const auto output = field->getView();
@@ -534,7 +562,7 @@ namespace chdr::material {
          * @throws std::out_of_range If no field with Rule::Name has been derived.
          * @throws std::invalid_argument If that name belongs to another rule type.
          */
-        template <class Rule>
+        template <CachedCoefficientRule Rule>
         ScalarFieldConstView derived() const {
             const auto found = cache_m.find(Rule::Name);
             if (found == cache_m.end())
@@ -628,7 +656,7 @@ namespace chdr::material {
          * periodic and inter-rank faces already have their exchanged coefficients.
          * @pre The field was produced by this rule and synchronize() has completed.
          */
-        template <class Rule>
+        template <CoefficientRule Rule>
         void fixLowerFace(ScalarField& field, Rule rule) const {
             if constexpr (Rule::ForwardAxis >= 0) {
                 constexpr unsigned Axis = Rule::ForwardAxis;

@@ -73,6 +73,13 @@ namespace chdr::material::test {
 
     /// The same key with another type must not silently return a different rule's field.
     struct NameCollision : InverseSquare {};
+    static_assert(CachedCoefficientRule<NameCollision>);
+
+    /// The key of the cache is the name alone, so derive() must refuse a rule with data.
+    struct RuleWithData : InverseSquare {
+        double scale_m;
+    };
+    static_assert(CoefficientRule<RuleWithData> && !CachedCoefficientRule<RuleWithData>);
 
     /// Uniform 2.13 on an open grid split along x: derived() before derive() throws, a name
     /// collision throws, and every allocated cell of the x face field equals 2.13.

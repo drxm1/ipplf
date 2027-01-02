@@ -110,6 +110,7 @@ namespace {
             return f / (ALPHA * epsilon(i, j, k) * epsilon(i, j, k));
         }
     };
+    static_assert(material::CoefficientRule<VariedInverseChi>);
 
     /// Values between -1/2 and 1/2 from the global index, the component and a seed.
     struct RandomLevel {
