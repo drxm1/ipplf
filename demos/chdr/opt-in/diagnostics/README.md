@@ -15,9 +15,9 @@ permittivity matrix and take fields and coefficients without a solver. The tenth
   probe record.
 - `FieldEnergy.h` sums the two discrete potential invariants of the O1-VS formulation.
 - `AlignedFieldEnergy.h` sums the electromagnetic energy of the time-aligned staggered R2 fields.
-- `CoupledProduct.h` forms the product of a coupled permittivity matrix
+- `CoupledProduct.h` forms the products of a coupled permittivity matrix
   (`core/material/CoupledAction.h`) with the vector part of a potential level, with valid values
-  in the ghosts beyond an open boundary.
+  in the ghosts beyond an open boundary, and with the electric field.
 - `CoupledResiduals.h` holds the gauge residual and the residual of Gauss's law for such a
   matrix.
 - `CompensatedSums.h` holds the compensated sums that `FieldEnergy.h` and `SpectralFlux.h` use.
@@ -39,8 +39,9 @@ cross MPI. Outside the tests, `apps/planar-interface/PlanePulse.h` uses the prob
 (`experiments/E24_rigid_bunch_in_vacuum`) uses `Monitors::gauge`, `Monitors::continuity` and
 `gaussDefect`. The residual evaluator of the E25 and E28 programs
 (`experiments/E25_rigid_bunch_beside_planar_dielectric/E25Residuals.h`) uses `reduceResidual` and,
-for a law with factors, `potentialProduct` and the two formulas of `CoupledResiduals.h`. The E25
-program also uses the probe and `spectralFlux`. Only tests use the `Monitors` object.
+for a law with factors, `potentialProduct`, `electricProduct` and the two formulas of
+`CoupledResiduals.h`. The E25 program also uses the probe and `spectralFlux`. Only tests use the
+`Monitors` object.
 
 ## Residual monitors (`Monitors.h`, `MonitorExpressions.h`)
 
@@ -597,6 +598,12 @@ rounded value has a relative error of at most the unit roundoff
 dominate this difference for two close levels (deduction). Forming \f$v\f$ first avoids the
 subtraction of two rounded products.
 
+`electricProduct(action, electric, product)` writes \f$ME\f$ for the electric field. It does
+not take the ghosts of \f$E\f$ as valid, so it copies the field and calls
+`CoupledAction::apply()`. Its product is valid in the owned cells and in the ghosts of other
+ranks and of periodic images, and not in a ghost beyond an open boundary. The aligned energy
+and the residual of Gauss's law use this function.
+
 `CoupledGaugeFormula` and `CoupledGaussFormula` return, for one owned cell,
 \f[G^n=\sum_dD_d^-(MA^n)_d+\chi\,\frac{\phi^{n+1/2}-\phi^{n-1/2}}{\Delta t},\qquad
    \Gamma^{n-1/2}=\sum_dD_d^-(ME^{n-1/2})_d-\rho^{n-1/2}\f]
@@ -611,9 +618,8 @@ other terms. They do not bound the rounding error inside \f$MF\f$, where the con
 the six cell faces of a cut cell to one component can cancel. So the ratio of one cell is no
 rounding ratio where the divergence reads a cell face of a cell with a factor. `cell_m` is the
 largest ratio over the evaluated cells, and is no rounding ratio when one of them is such a
-cell. `CoupledAction::apply()` multiplies the owned cell faces only, so its product \f$ME\f$
-is not valid in a ghost beyond an open boundary, and \f$\Gamma\f$ is valid in a cell that is
-not the first one of an open axis.
+cell. The product \f$ME\f$ of `electricProduct()` is not valid in a ghost beyond an open
+boundary, so \f$\Gamma\f$ is valid in a cell that is not the first one of an open axis.
 
 `energyDetail::coupledSums()` of `FieldEnergy.h` returns the six sums of the two potential
 invariants with

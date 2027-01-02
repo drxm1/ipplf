@@ -53,9 +53,9 @@ namespace chdr::diagnostics {
 
     /** @brief \f$\Gamma_{\mathbf i}^{n-1/2}\f$ with its scale, from the product
      * \f$ME^{n-1/2}\f$ and the charge of the same time.
-     * @details product_m holds \f$ME^{n-1/2}\f$ on the positive cell faces. The ghosts of
-     * other ranks and of periodic images are valid after material::CoupledAction::apply().
-     * A ghost beyond an open boundary is not: apply() multiplies the owned cell faces only.
+     * @details product_m holds \f$ME^{n-1/2}\f$ on the positive cell faces, as
+     * electricProduct() of CoupledProduct.h writes it. The ghosts of other ranks and of
+     * periodic images are valid. A ghost beyond an open boundary holds no product.
      * So the formula is valid in a cell that is not the first one of an open axis.
      * charge_m holds the charge in the component 0.
      */

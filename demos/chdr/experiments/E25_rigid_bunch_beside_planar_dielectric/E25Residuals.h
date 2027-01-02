@@ -16,10 +16,10 @@
  * \f$\chi=\varepsilon^2\f$. The sum of the backward differences over the components on
  * the positive cell faces is the divergence of the staggered placement
  * [ryu2016potentialfdtd, Appendix A, Eqs. (20), (23)]. For a law with factors,
- * diagnostics::potentialProduct() of CoupledProduct.h forms \f$MA^n\f$ and
- * material::CoupledAction::apply() forms \f$ME^{n-1/2}\f$. CoupledResiduals.h gives the two
- * formulas that read these products and the scale of each formula. Each component of a
- * product enters the scale as one term. diagnostics::reduceResidual() gives
+ * diagnostics::potentialProduct() and diagnostics::electricProduct() of CoupledProduct.h
+ * form \f$MA^n\f$ and \f$ME^{n-1/2}\f$. CoupledResiduals.h gives the two formulas that read
+ * these products and the scale of each formula. Each component of a product enters the
+ * scale as one term. diagnostics::reduceResidual() gives
  * \f$r_\max = \max\lvert R\rvert/\max S\f$ and the norms \f$(\sum R^2)^{1/2}\f$ and
  * \f$(\sum S^2)^{1/2}\f$ over all ranks. e24::residualRow() forms their quotient \f$r_2\f$
  * (E24.typ, Eq. (E24-residual-metrics)), and e24::writeResiduals() writes the rows.
@@ -267,8 +267,7 @@ namespace chdr::experiments::e25 {
             const auto* action = solver.coupledAction();
             if (!action)
                 return interiorResidual(electric, gaussFormula(solver, charge));
-            Kokkos::deep_copy(product_m.getView(), electric.getView());
-            action->apply(material::MaterialProduct::Permittivity, product_m);
+            diagnostics::electricProduct(*action, electric.getView(), product_m);
             return interiorResidual(
                 electric, diagnostics::CoupledGaussFormula{product_m.getView(), charge.getView(),
                                                            electric.get_mesh().getMeshSpacing()});

@@ -1,6 +1,6 @@
 /** @file CoupledProduct.h
- * @brief The product of the coupled permittivity matrix with the vector components of a
- * potential, for a measurement.
+ * @brief The products of the coupled permittivity matrix with the vector components of a
+ * potential and with the electric field, for a measurement.
  */
 #pragma once
 #include "core/base/FieldContainer.h"
@@ -102,5 +102,29 @@ namespace chdr::diagnostics {
                              coupledProductDetail::BaseTimesVelocity{now, before, dt, action.base(),
                                                                      product.getView()});
         coupledProductDetail::applyFactorsAndExchange(action, product);
+    }
+
+    /** @brief Write \f$ME\f$ for the electric field on the positive cell faces.
+     * @param action The coupled permittivity matrix.
+     * @param electric The field E on the mesh and layout of the action. Only its owned values
+     * enter the product, so its ghosts need not be valid.
+     * @param product Receives \f$ME\f$ in the owned cells and in the ghosts of other ranks and
+     * of periodic images. It is another field than that of electric.
+     * @details electricProduct() copies E and calls material::CoupledAction::apply(), which
+     * forms the diagonal product \f$B_dE_d\f$ in the owned cells alone. potentialProduct()
+     * forms it in every allocated cell, which needs valid ghosts of its input. A ghost beyond
+     * an open boundary therefore holds no product. A backward divergence of the product is
+     * valid in a cell that is not the first one of an open axis.
+     *
+     * The copy has finished when electricProduct() returns, so the caller can change E
+     * afterwards. The last kernel of apply() can still run. So the caller keeps the action
+     * and the product alive until the next fence or reduction. Collective, also on a rank
+     * without a factor.
+     */
+    inline void electricProduct(const material::CoupledAction& action,
+                                const material::FaceField::view_type::const_type& electric,
+                                material::FaceField& product) {
+        Kokkos::deep_copy(product.getView(), electric);
+        action.apply(material::MaterialProduct::Permittivity, product);
     }
 }  // namespace chdr::diagnostics

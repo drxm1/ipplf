@@ -8,6 +8,7 @@
 #include "core/material/CoupledAction.h"
 #include "core/material/O1VSCoefficients.h"
 #include "core/solver/ChdrSolver.h"
+#include "opt-in/diagnostics/CoupledProduct.h"
 
 static_assert(
     chdr::SpatialDim == 3,
@@ -99,8 +100,7 @@ namespace chdr::diagnostics {
         inline double coupledSum(const material::CoupledAction& action,
                                  const EMFieldsType& electric, const EMFieldsType& magnetic) {
             material::FaceField product(electric.get_mesh(), electric.getLayout());
-            Kokkos::deep_copy(product.getView(), electric.getView());
-            action.apply(material::MaterialProduct::Permittivity, product);
+            electricProduct(action, electric.getView(), product);
             double local = 0, total = 0;
             Kokkos::parallel_reduce(
                 "Time-aligned field energy with a coupled permittivity",
